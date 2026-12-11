@@ -196,6 +196,15 @@
     var proj = S.map.getProjection && S.map.getProjection();
     var cp = proj && proj.containerPointFromCoords ? function (ll) { return proj.containerPointFromCoords(ll); } : null;
 
+    // 화면 밖 핀은 그리지 않는다(드래그할 때 395개를 매 프레임 옮기지 않도록)
+    var mw = $('#map').clientWidth || 390, mh = $('#map').clientHeight || 600;
+    if (cp) {
+      items = items.filter(function (it) {
+        var p = cp(new kakao.maps.LatLng(it.lat, it.lon));
+        return p.x > -90 && p.x < mw + 90 && p.y > -110 && p.y < mh + 110;
+      });
+    }
+
     if (!cluster) {
       // 가까이 보면 개별 핀. 이름표는 화면에 겹치지 않게 골라서 붙인다.
       var center = S.map.getCenter();
@@ -232,14 +241,35 @@
       var key = Math.floor(p.x / cell) + ':' + Math.floor(p.y / cell);
       (buckets[key] = buckets[key] || []).push(it);
     });
+    // 격자 경계에 걸친 묶음이 서로 겹치지 않게 한 번 더 합친다
+    var groups = [];
     Object.keys(buckets).forEach(function (k) {
-      var arr = buckets[k];
+      var arr = buckets[k], la = 0, lo = 0;
+      arr.forEach(function (it) { la += it.lat; lo += it.lon; });
+      la /= arr.length; lo /= arr.length;
+      var p = cp ? cp(new kakao.maps.LatLng(la, lo)) : { x: 0, y: 0 };
+      for (var i = 0; i < groups.length; i++) {
+        var g = groups[i];
+        if (Math.hypot(g.px - p.x, g.py - p.y) < 31) {
+          var n = g.items.length + arr.length;
+          g.lat = (g.lat * g.items.length + la * arr.length) / n;
+          g.lon = (g.lon * g.items.length + lo * arr.length) / n;
+          g.items = g.items.concat(arr);
+          var q = cp ? cp(new kakao.maps.LatLng(g.lat, g.lon)) : { x: 0, y: 0 };
+          g.px = q.x; g.py = q.y;
+          return;
+        }
+      }
+      groups.push({ lat: la, lon: lo, px: p.x, py: p.y, items: arr });
+    });
+    groups.forEach(function (g) {
+      var arr = g.items;
       if (arr.length === 1) { drawPin(arr[0], level, false); return; }
       if (arr.length === 2 && level >= 7) { arr.forEach(function (it) { drawPin(it, level, false); }); return; }
-      var la = 0, lo = 0, cnt = {};
-      arr.forEach(function (it) { la += it.lat; lo += it.lon; cnt[it.t] = (cnt[it.t] || 0) + 1; });
+      var cnt = {};
+      arr.forEach(function (it) { cnt[it.t] = (cnt[it.t] || 0) + 1; });
       var top = TYPE_ORDER.slice().sort(function (a, b) { return (cnt[b] || 0) - (cnt[a] || 0); })[0];
-      drawCluster(new kakao.maps.LatLng(la / arr.length, lo / arr.length), arr.length, COLORS[top], arr);
+      drawCluster(new kakao.maps.LatLng(g.lat, g.lon), arr.length, COLORS[top], arr);
     });
   }
 
@@ -304,6 +334,7 @@
     })();
     var mode = modeFor(from, it);
     var km = hav(from, it);
+    if (km < 0.03) { S.pos = { lat: it.lat, lon: it.lon, sg: it.sg }; focusItem(it); return; }
 
     S.busy = true;
     if (S.sel) { S.sel = null; closeCard(); }   // 이전 카드는 닫고 지도 전체를 보여 준다
@@ -449,7 +480,8 @@
         '<a href="' + esc(it.murl) + '" target="_blank" rel="noopener">📝 MD 요약</a>' +
         '<a href="' + esc(kakaoLink(it)) + '" target="_blank" rel="noopener">🗺️ 카카오맵 길찾기</a>' +
       '</div>' +
-      '<p class="s-foot">자료: 대구 상가시세조사 (2026-12) · PDF·MD는 Google Drive에서 열립니다.</p>';
+      '<p class="s-foot">다른 상권을 누르면 거리에 따라 🚶 도보 · 🚗 자동차 · 🚆 기차 · ✈️ 비행기로 이동합니다.<br>' +
+      '자료: 대구 상가시세조사 (2026-12) · PDF·MD는 Google Drive에서 열립니다.</p>';
   }
 
   function openCard(it) {
@@ -458,6 +490,7 @@
     sheet.classList.add('on');
     $('#scrim').classList.add('on');
     document.body.classList.add('card');
+    if (!S.map) $('#fallback').hidden = true;   // 지도가 없을 때 안내 카드가 뒤에 비치지 않게
     S.sel = it;
     renderPins();
     var btn = $('#shClose');
@@ -470,6 +503,7 @@
     $('#sheet').classList.remove('on');
     $('#scrim').classList.remove('on');
     document.body.classList.remove('card');
+    if (!S.map) $('#fallback').hidden = false;
     S.sel = null;
     try { history.replaceState(null, '', location.pathname + (params.get('key') ? '?key=' + params.get('key') : '')); } catch (e) {}
     if (S.map) renderPins();
@@ -573,15 +607,17 @@
     setTimeout(function () { try { map.relayout(); } catch (e) {} }, 120);
 
     // 딥링크 ?item=범물역  /  ?d=수성구  /  ?t=단지내
-    var d = params.get('d'); if (d) { setDistrict(d); }
-    var t = params.get('t'); if (t) { setType(t); }
+    if (!applyDeepLink()) showHint();
+  }
+
+  // 주소의 ?d= ?t= ?item= 을 반영. 카드를 열었으면 true
+  function applyDeepLink() {
+    var d = params.get('d'); if (d) { S.district = d; updateChips(); if (S.map) setDistrict(d); }
+    var t = params.get('t'); if (t && TYPE_ORDER.indexOf(t) >= 0) { S.type = t; updateChips(); }
     var ik = params.get('item');
-    if (ik && (IDX[ik] || IDX[decodeURIComponent(ik)])) {
-      var it = IDX[ik] || IDX[decodeURIComponent(ik)];
-      focusItem(it);
-    } else {
-      showHint();
-    }
+    var it = ik ? (IDX[ik] || IDX[decodeURIComponent(ik)]) : null;
+    if (it) { focusItem(it); return true; }
+    return false;
   }
 
   function fitAll() {
@@ -651,6 +687,7 @@
       $('#keyBtn').hidden = true;
       document.body.classList.add('nomap');
       updateChips();
+      applyDeepLink();          // 지도가 없어도 카드는 열어 준다
       openModal({});
       return;
     }
@@ -728,7 +765,9 @@
 
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') { closeSearch(); closeCard(); closeModal(); }
-      if (e.key === '/' && document.activeElement !== $('#q')) { e.preventDefault(); $('#q').focus(); }
+      var ae = document.activeElement;
+      var typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA');
+      if (e.key === '/' && !typing && !$('#modal').classList.contains('on')) { e.preventDefault(); $('#q').focus(); }
     });
 
     // 카드를 아래로 끌어 닫기
