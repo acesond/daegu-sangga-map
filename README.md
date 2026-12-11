@@ -63,11 +63,17 @@ dev/mock-kakao.js   개발용 모의 지도 (?mock=1, 실제 카카오 타일 �
 
 ## 5. 배포
 
-`main` 브랜치 루트를 그대로 GitHub Pages로 씁니다(Jekyll 없이 `.nojekyll`).
+`main` 브랜치 내용을 그대로 GitHub Pages로 서빙합니다(Jekyll 없이 `.nojekyll`).
+현재 Pages는 **`gh-pages` 브랜치 루트**를 바라보고 있습니다(Pickle의 GitHub 토큰에 Pages API 권한이 없어 main으로 지정하지 못했고, gh-pages 브랜치를 푸시하자 GitHub이 자동으로 활성화했습니다). 두 브랜치 내용은 같습니다.
+
+수정할 때는 두 브랜치에 함께 올립니다.
 
 ```bash
-git add -A && git commit -m "..." && git push
+git add -A && git commit -m "..." && git push origin main
+git push origin main:gh-pages
 ```
+
+> GitHub 저장소 **Settings → Pages → Source**를 `main` / `(root)`로 바꾸면 gh-pages 브랜치는 지워도 됩니다.
 
 ## 6. 개발용 확인
 
