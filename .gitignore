@@ -1,0 +1,6 @@
+dev/shots/
+dev/*.py
+__pycache__/
+*.pyc
+build_data.py
+.DS_Store

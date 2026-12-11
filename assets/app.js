@@ -1,0 +1,798 @@
+/* ══════════════════════════════════════════════════════════════════
+   대구 상가시세 지도 (카카오맵 JS SDK)
+   395개 상권 핀 · 구·시 바로가기 · 검색 · 유형 필터 · 위성 전환 ·
+   도보/자동차/기차/비행기 이동 연출 · 상세 카드(PDF·MD·길찾기)
+   ══════════════════════════════════════════════════════════════════ */
+(function () {
+  'use strict';
+
+  var CFG = Object.assign({
+    KAKAO_JS_KEY: '', HOME: { lat: 35.855, lon: 128.61, level: 8 },
+    WALK_KM: 1.5, ARRIVE_LEVEL: 4
+  }, window.APP_CONFIG || {});
+
+  var DATA = window.SURVEY || { meta: {}, items: [] };
+  var ITEMS = DATA.items || [];
+  var META = DATA.meta || {};
+  var IDX = {};            // k → item
+  ITEMS.forEach(function (it) { IDX[it.k] = it; IDX[it.nm] = IDX[it.nm] || it; });
+
+  var COLORS = { '역세권': '#1E64D6', '일반': '#DE7C00', '단지내': '#17864B' };
+  var TYPE_ORDER = ['역세권', '일반', '단지내'];
+  var MODE = {
+    walk:  { e: '🚶', n: '도보',   c: '#14625A', dur: [950, 1350] },
+    car:   { e: '🚗', n: '자동차', c: '#9A731D', dur: [1150, 1550] },
+    train: { e: '🚆', n: '기차',   c: '#953A2E', dur: [1450, 1950] },
+    plane: { e: '✈️', n: '비행기', c: '#1E64D6', dur: [1550, 2050] }
+  };
+
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var params = new URLSearchParams(location.search);
+
+  var S = {
+    key: '', map: null, mock: false, ready: false,
+    district: 'all', type: 'all', sel: null, pos: null, sat: false,
+    overlays: [], trav: null, busy: false, hintShown: false
+  };
+
+  /* ─────────── 유틸 ─────────── */
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function norm(s) { return String(s || '').toLowerCase().replace(/\s+/g, ''); }
+  function hav(a, b) {
+    var R = 6371, rad = Math.PI / 180;
+    var dLa = ((b.lat || 0) - (a.lat || 0)) * rad, dLo = ((b.lon || 0) - (a.lon || 0)) * rad;
+    var h = Math.pow(Math.sin(dLa / 2), 2) +
+            Math.cos((a.lat || 0) * rad) * Math.cos((b.lat || 0) * rad) * Math.pow(Math.sin(dLo / 2), 2);
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  function fmtKm(km) { return km < 1 ? Math.round(km * 1000) + ' m' : (km < 10 ? km.toFixed(1) : Math.round(km)) + ' km'; }
+
+  // 광역권/도시 구분 — 같은 도시면 거리로 도보/자동차, 다른 도시면 기차, 다른 광역권이면 비행기
+  var CITY = { '중구': '대구', '동구': '대구', '서구': '대구', '남구': '대구', '북구': '대구',
+               '수성구': '대구', '달서구': '대구', '달성군': '대구', '군위군': '대구', '경산시': '경산' };
+  function regionOf(sg) {
+    var city = CITY[sg] || sg || '대구';
+    var metro = (city === '대구' || city === '경산') ? '대구경북' : '그밖';
+    return { city: city, metro: metro };
+  }
+  function modeFor(a, b) {
+    var A = regionOf(a.sg), B = regionOf(b.sg);
+    if (A.metro !== B.metro) return 'plane';
+    if (A.city !== B.city) return 'train';
+    return hav(a, b) < CFG.WALK_KM ? 'walk' : 'car';
+  }
+
+  function toast(msg, ms) {
+    var t = $('#toast');
+    t.textContent = msg; t.classList.add('on');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { t.classList.remove('on'); }, ms || 2400);
+  }
+
+  /* ═══════════════ 1. 화면 골격 ═══════════════ */
+  function buildChips() {
+    var gu = $('#guChips');
+    var html = '<button class="chip on" data-d="all">대구 전체 <b>' + META.total + '</b></button>';
+    (META.districts || []).forEach(function (d) {
+      html += '<button class="chip' + (d.n ? '' : ' zero') + '" data-d="' + esc(d.name) + '" title="' +
+        esc(d.name) + ' · ' + d.n + '곳">' + esc(d.name) + ' <b>' + (d.n || '–') + '</b></button>';
+    });
+    gu.innerHTML = html;
+    gu.addEventListener('click', function (e) {
+      var b = e.target.closest('.chip'); if (!b) return;
+      setDistrict(b.dataset.d);
+    });
+
+    var ty = $('#typeChips');
+    ty.innerHTML = '<button class="chip on" data-t="all">전체 <b>' + META.total + '</b></button>' +
+      TYPE_ORDER.map(function (t) {
+        var n = (META.types || []).filter(function (x) { return x.name === t; })[0];
+        return '<button class="chip" data-t="' + t + '" style="--c:' + COLORS[t] + '">' +
+          '<span class="dot"></span>' + t + ' <b>' + (n ? n.n : '') + '</b></button>';
+      }).join('');
+    ty.addEventListener('click', function (e) {
+      var b = e.target.closest('.chip'); if (!b) return;
+      setType(b.dataset.t);
+    });
+  }
+
+  function updateChips() {
+    var vis = visibleItems();
+    document.querySelectorAll('#guChips .chip').forEach(function (c) {
+      c.classList.toggle('on', c.dataset.d === S.district);
+    });
+    document.querySelectorAll('#typeChips .chip').forEach(function (c) {
+      c.classList.toggle('on', c.dataset.t === S.type);
+      c.classList.toggle('t-on', c.dataset.t !== 'all' && c.dataset.t === S.type);
+    });
+    // 유형 칩 숫자는 현재 구·시 기준으로
+    var base = S.district === 'all' ? ITEMS : ITEMS.filter(function (i) { return i.sg === S.district; });
+    document.querySelectorAll('#typeChips .chip').forEach(function (c) {
+      var b = c.querySelector('b'); if (!b) return;
+      var t = c.dataset.t;
+      b.textContent = t === 'all' ? base.length : base.filter(function (i) { return i.t === t; }).length;
+    });
+    $('#totalChip').textContent = (S.district === 'all' && S.type === 'all')
+      ? META.total + '곳' : vis.length + '곳';
+    $('#totalChip').title = vis.length + '곳 표시 중';
+  }
+
+  function visibleItems() {
+    return ITEMS.filter(function (i) {
+      return (S.district === 'all' || i.sg === S.district) && (S.type === 'all' || i.t === S.type);
+    });
+  }
+
+  function setDistrict(name) {
+    S.district = name;
+    if (S.sel && name !== 'all' && S.sel.sg !== name) closeCard();
+    updateChips();
+    if (!S.map) { if (name !== 'all') toast('키를 넣으면 지도가 이동합니다'); return; }
+    if (name === 'all') { goHome(); }
+    else {
+      var its = ITEMS.filter(function (i) { return i.sg === name; });
+      if (!its.length) {
+        var c = (META.centers || {})[name];
+        if (c) { S.map.setCenter(new kakao.maps.LatLng(c[0], c[1])); S.map.setLevel(8); }
+        toast(name + '은(는) 아직 조사 전입니다');
+      } else {
+        flyBounds(its);
+      }
+    }
+    renderPins();
+  }
+
+  function setType(t) {
+    S.type = t;
+    updateChips();
+    renderPins();
+    if (S.sel && t !== 'all' && S.sel.t !== t) closeCard();
+  }
+
+  function goHome() {
+    if (!S.map) return;
+    flyBounds(ITEMS);
+  }
+
+  function flyBounds(items) {
+    if (!items.length) return;
+    if (items.length === 1) {
+      S.map.setCenter(new kakao.maps.LatLng(items[0].lat, items[0].lon));
+      S.map.setLevel(5, { animate: true });
+      return;
+    }
+    var b = new kakao.maps.LatLngBounds();
+    items.forEach(function (i) { b.extend(new kakao.maps.LatLng(i.lat, i.lon)); });
+    S.map.setBounds(b, 84, 52, 150, 52);
+  }
+
+  /* ═══════════════ 2. 핀 그리기 ═══════════════ */
+  function clearOverlays() {
+    S.overlays.forEach(function (o) { try { o.setMap(null); } catch (e) {} });
+    S.overlays = [];
+  }
+
+  function overlay(latlng, el, z) {
+    var ov = new kakao.maps.CustomOverlay({
+      position: latlng, content: el, xAnchor: 0, yAnchor: 0, zIndex: z || 1, clickable: true
+    });
+    ov.setMap(S.map);
+    S.overlays.push(ov);
+    return ov;
+  }
+
+  function renderPins() {
+    if (!S.map) return;
+    clearOverlays();
+    var level = S.map.getLevel();
+    var items = visibleItems();
+    var cluster = level >= 6;
+    var cell = level >= 9 ? 64 : (level >= 8 ? 58 : (level >= 7 ? 50 : 44));
+
+    var proj = S.map.getProjection && S.map.getProjection();
+    var cp = proj && proj.containerPointFromCoords ? function (ll) { return proj.containerPointFromCoords(ll); } : null;
+
+    if (!cluster) {
+      // 가까이 보면 개별 핀. 이름표는 화면에 겹치지 않게 골라서 붙인다.
+      var center = S.map.getCenter();
+      var c = { lat: center.getLat(), lon: center.getLng() };
+      var canvas = $('#map');
+      var cw = canvas.clientWidth || 390, ch = canvas.clientHeight || 600;
+      var cap = level <= 3 ? 80 : (level === 4 ? 34 : 16);
+      var boxes = [], labelled = {};
+      if (S.sel) labelled[S.sel.i] = 1;
+      items.slice().sort(function (a, b) { return hav(c, a) - hav(c, b); }).forEach(function (it) {
+        if (Object.keys(labelled).length >= cap + (S.sel ? 1 : 0)) return;
+        if (labelled[it.i]) return;
+        var p = cp ? cp(new kakao.maps.LatLng(it.lat, it.lon)) : null;
+        if (!p) return;
+        if (p.x < -30 || p.x > cw + 30 || p.y < 62 || p.y > ch - 6) return;
+        var txt = it.pl || it.k;
+        var w = Math.min(132, txt.length * 6.9 + 12), h = 19;
+        var bx = p.x - w / 2, by = p.y - 30 - h;
+        for (var i = 0; i < boxes.length; i++) {
+          var b = boxes[i];
+          if (bx < b[0] + b[2] + 4 && bx + w + 4 > b[0] && by < b[1] + b[3] + 2 && by + h + 2 > b[1]) return;
+        }
+        boxes.push([bx, by, w, h]);
+        labelled[it.i] = 1;
+      });
+      items.forEach(function (it) { drawPin(it, level, !!labelled[it.i]); });
+      return;
+    }
+
+    // 줌 레벨이 낮으면(멀면) 묶어서 표시
+    var buckets = {};
+    items.forEach(function (it) {
+      var p = cp ? cp(new kakao.maps.LatLng(it.lat, it.lon)) : { x: it.lon * 1000, y: -it.lat * 1000 };
+      var key = Math.floor(p.x / cell) + ':' + Math.floor(p.y / cell);
+      (buckets[key] = buckets[key] || []).push(it);
+    });
+    Object.keys(buckets).forEach(function (k) {
+      var arr = buckets[k];
+      if (arr.length === 1) { drawPin(arr[0], level, false); return; }
+      if (arr.length === 2 && level >= 7) { arr.forEach(function (it) { drawPin(it, level, false); }); return; }
+      var la = 0, lo = 0, cnt = {};
+      arr.forEach(function (it) { la += it.lat; lo += it.lon; cnt[it.t] = (cnt[it.t] || 0) + 1; });
+      var top = TYPE_ORDER.slice().sort(function (a, b) { return (cnt[b] || 0) - (cnt[a] || 0); })[0];
+      drawCluster(new kakao.maps.LatLng(la / arr.length, lo / arr.length), arr.length, COLORS[top], arr);
+    });
+  }
+
+  function drawPin(it, level, label) {
+    var el = document.createElement('div');
+    el.className = 'pinwrap' + (S.sel && S.sel.i === it.i ? ' sel' : '');
+    el.setAttribute('data-k', it.k);
+    var showLabel = label || (S.sel && S.sel.i === it.i);
+    el.innerHTML = (showLabel ? '<span class="plab">' + esc(it.pl || it.k) + '</span>' : '') +
+      '<span class="pin" style="--c:' + COLORS[it.t] + '"></span>';
+    el.addEventListener('click', function (e) { e.stopPropagation(); choose(it); });
+    overlay(new kakao.maps.LatLng(it.lat, it.lon), el, S.sel && S.sel.i === it.i ? 12 : 2);
+  }
+
+  function drawCluster(ll, n, color, arr) {
+    var size = n < 6 ? 28 : n < 20 ? 33 : n < 60 ? 39 : 45;
+    var el = document.createElement('div');
+    el.className = 'cl' + (n >= 40 ? ' big' : '') + (n >= 120 ? ' ring' : '');
+    el.style.cssText = '--c:' + color + ';width:' + size + 'px;height:' + size + 'px';
+    el.innerHTML = '<b>' + (n > 999 ? '999+' : n) + '</b>';
+    el.title = arr.slice(0, 6).map(function (x) { return x.k; }).join(', ') + (arr.length > 6 ? ' 외 ' + (arr.length - 6) : '');
+    el.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (n === 1) { choose(arr[0]); return; }
+      S.map.setCenter(ll);
+      S.map.setLevel(Math.max(3, S.map.getLevel() - 2), { animate: true });
+    });
+    overlay(ll, el, 3);
+  }
+
+  /* ═══════════════ 3. 이동 연출 ═══════════════ */
+  function buildPath(a, b, mode) {
+    var N = mode === 'plane' ? 46 : (mode === 'train' ? 34 : 28);
+    var dx = b.lon - a.lon, dy = b.lat - a.lat;
+    var len = Math.hypot(dx, dy) || 1e-6;
+    var nx = -dy / len, ny = dx / len;
+    var bend = { walk: 0.035, car: 0.10, train: 0.07, plane: 0.18 }[mode] * len;
+    var side = mode === 'plane' ? -1 : 1;
+    var mx = (a.lon + b.lon) / 2 + nx * bend * side;
+    var my = (a.lat + b.lat) / 2 + ny * bend * side;
+    var pts = [];
+    for (var i = 0; i <= N; i++) {
+      var t = i / N, u = 1 - t;
+      var lon = u * u * a.lon + 2 * u * t * mx + t * t * b.lon;
+      var lat = u * u * a.lat + 2 * u * t * my + t * t * b.lat;
+      if (mode === 'walk') {                       // 살짝 흔들리며 걷는 느낌
+        var w = Math.sin(t * Math.PI * 5) * len * 0.008;
+        lon += nx * w; lat += ny * w;
+      }
+      pts.push(new kakao.maps.LatLng(lat, lon));
+    }
+    return pts;
+  }
+
+  function travelTo(it) {
+    if (!S.map) { openCard(it); return; }
+    var from = S.pos || (function () {
+      var c = S.map.getCenter();
+      var p = { lat: c.getLat(), lon: c.getLng() };
+      p.sg = nearestSg(p);
+      return p;
+    })();
+    var mode = modeFor(from, it);
+    var km = hav(from, it);
+
+    S.busy = true;
+    if (S.sel) { S.sel = null; closeCard(); }   // 이전 카드는 닫고 지도 전체를 보여 준다
+    closeSearch();
+    var pill = $('#travPill'), bar = $('#tpBar');
+    $('#tpE').textContent = MODE[mode].e;
+    $('#tpT').textContent = MODE[mode].n;
+    pill.classList.add('on');
+    bar.style.width = '0%';
+
+    var pts = buildPath(from, it, mode);
+    var line = new kakao.maps.Polyline({
+      path: pts.slice(0, 1), strokeWeight: mode === 'walk' ? 3 : 4,
+      strokeColor: MODE[mode].c, strokeOpacity: 0.85,
+      strokeStyle: mode === 'walk' ? 'shortdash' : 'solid'
+    });
+    line.setMap(S.map);
+
+    var emo = document.createElement('div');
+    emo.className = 'trav ' + mode;
+    emo.textContent = MODE[mode].e;
+    var emoOv = new kakao.maps.CustomOverlay({
+      position: pts[0], content: emo, xAnchor: 0, yAnchor: 0, zIndex: 60
+    });
+    emoOv.setMap(S.map);
+
+    // 카메라: 두 지점이 한 화면에 들어오게
+    if (mode === 'walk') {
+      S.map.setCenter(new kakao.maps.LatLng((from.lat + it.lat) / 2, (from.lon + it.lon) / 2));
+      S.map.setLevel(km < 0.45 ? 4 : 5, { animate: true });
+    } else {
+      var bnd = new kakao.maps.LatLngBounds();
+      bnd.extend(new kakao.maps.LatLng(from.lat, from.lon));
+      bnd.extend(new kakao.maps.LatLng(it.lat, it.lon));
+      S.map.setBounds(bnd, 90, 60, 170, 60);
+    }
+
+    var dur = travelDur(mode, km), t0 = performance.now();
+    S.trav = { mode: mode };
+
+    function frame(now) {
+      var raw = Math.min(1, (now - t0) / dur);
+      var e = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;  // easeInOutCubic
+      var idx = Math.min(pts.length - 1, Math.round(e * (pts.length - 1)));
+      emoOv.setPosition(pts[idx]);
+      line.setPath(pts.slice(0, idx + 1));
+      bar.style.width = (e * 100).toFixed(1) + '%';
+      $('#tpD').textContent = fmtKm(km * (1 - e)) + ' 남음';
+      if (raw < 1) { S.trav.raf = requestAnimationFrame(frame); }
+      else { arrive(it, line, emoOv, mode); }
+    }
+    S.trav.raf = requestAnimationFrame(frame);
+  }
+
+  function travelDur(mode, km) {
+    var d = MODE[mode].dur;
+    var s = Math.min(1, Math.log10(Math.max(0.05, km) + 1) / 1.6);
+    return d[0] + (d[1] - d[0]) * s;
+  }
+
+  function nearestSg(p) {
+    var best = null, bd = 1e9;
+    ITEMS.forEach(function (i) {
+      var d = Math.abs(i.lat - p.lat) + Math.abs(i.lon - p.lon);
+      if (d < bd) { bd = d; best = i; }
+    });
+    return best ? best.sg : '대구';
+  }
+
+  function arrive(it, line, emoOv, mode) {
+    emoOv.setMap(null);
+    $('#tpT').textContent = '도착';
+    $('#tpD').textContent = it.k;
+    $('#tpBar').style.width = '100%';
+    setTimeout(function () { $('#travPill').classList.remove('on'); }, 700);
+    setTimeout(function () { try { line.setMap(null); } catch (e) {} }, 420);
+
+    S.map.panTo(new kakao.maps.LatLng(it.lat, it.lon));
+    var lv = CFG.ARRIVE_LEVEL;
+    if (mode === 'train' || mode === 'plane') lv = Math.max(CFG.ARRIVE_LEVEL, 5);
+    S.map.setLevel(lv, { animate: true });
+
+    setTimeout(function () {
+      S.pos = { lat: it.lat, lon: it.lon, sg: it.sg };
+      S.busy = false;
+      S.trav = null;
+      openCard(it);
+    }, 460);
+  }
+
+  function choose(it) {
+    if (!it) return;
+    if (S.busy) return;
+    // 다른 구·시/유형으로 넘어가면 필터를 풀어 목적지 핀이 보이게 한다
+    if ((S.district !== 'all' && it.sg !== S.district) || (S.type !== 'all' && it.t !== S.type)) {
+      S.district = 'all'; S.type = 'all'; updateChips();
+    }
+    if (S.sel && S.sel.i === it.i) { openCard(it); return; }
+    if (!S.map) { openCard(it); return; }
+    travelTo(it);
+  }
+
+  /* ═══════════════ 4. 상세 카드 ═══════════════ */
+  function verdictText(it) {
+    var t = String(it.rt || '').trim();
+    t = t.replace(/^판정\s*[—:·-]\s*/, '').replace(/^판정은\s*/, '').replace(/^판정\s+/, '');
+    if (!t) t = it.rec === 'buy' ? '매매 추천' : (it.rec === 'hold' ? '보류' : '판정 자료 없음');
+    return t;
+  }
+  function recLabel(rec) { return rec === 'buy' ? '추천' : rec === 'hold' ? '보류' : '판정'; }
+
+  function kakaoLink(it) {
+    var name = it.lab || it.k;
+    return 'https://map.kakao.com/link/to/' + encodeURIComponent(name) + ',' + it.lat + ',' + it.lon;
+  }
+
+  function cardHTML(it) {
+    var title = it.lab || it.k;
+    var code = (it.nm && it.nm !== title) ? it.nm : '';
+    var sub = [it.sg, it.dg, it.ln].filter(Boolean);
+    var rec = it.rec || 'none';
+    var v = verdictText(it);
+    var hasR = !!it.r, hasS = !!it.s, hasH = !!it.h, hasRate = !!it.rate;
+    return '' +
+      '<div class="s-head">' +
+        '<div class="l">' +
+          '<div class="badges"><span class="tag t-' + esc(it.t) + '">' + esc(it.t) + '</span>' +
+            (code ? '<span class="code">' + esc(code) + '</span>' : '') + '</div>' +
+          '<h2>' + esc(title) + '</h2>' +
+          '<div class="s-sub">' + sub.map(function (x) { return '<em>' + esc(x) + '</em>'; }).join('<span>·</span>') + '</div>' +
+        '</div>' +
+        '<button class="x" id="shClose" aria-label="닫기">✕</button>' +
+      '</div>' +
+      '<div class="mets">' +
+        '<div><i>1층 월세</i><b class="' + (hasR ? '' : 'na') + '">' + esc(it.r || '—') + '</b></div>' +
+        '<div><i>1층 매매</i><b class="' + (hasS ? '' : 'na') + '">' + esc(it.s || '—') + '</b></div>' +
+        '<div><i>수익률</i><b class="' + (hasRate ? '' : 'na') + '">' + esc(it.rate || '—') + '</b></div>' +
+        '<div class="wide"><i>배후 세대</i><b class="' + (hasH ? '' : 'na') + '">' + esc(it.h || '—') + '</b></div>' +
+      '</div>' +
+      '<div class="verdict ' + rec + '"><span class="vl">' + recLabel(rec) + '</span><p>' + esc(v) + '</p></div>' +
+      '<div class="acts">' +
+        '<a class="primary" href="' + esc(it.url) + '" target="_blank" rel="noopener">📄 PDF 보고서 열기</a>' +
+        '<a href="' + esc(it.murl) + '" target="_blank" rel="noopener">📝 MD 요약</a>' +
+        '<a href="' + esc(kakaoLink(it)) + '" target="_blank" rel="noopener">🗺️ 카카오맵 길찾기</a>' +
+      '</div>' +
+      '<p class="s-foot">자료: 대구 상가시세조사 (2026-12) · PDF·MD는 Google Drive에서 열립니다.</p>';
+  }
+
+  function openCard(it) {
+    var sheet = $('#sheet');
+    $('#sheetIn').innerHTML = cardHTML(it);
+    sheet.classList.add('on');
+    $('#scrim').classList.add('on');
+    document.body.classList.add('card');
+    S.sel = it;
+    renderPins();
+    var btn = $('#shClose');
+    if (btn) btn.addEventListener('click', closeCard);
+    try { history.replaceState(null, '', '?item=' + encodeURIComponent(it.k)); } catch (e) {}
+    if (S.map) setTimeout(function () { recenterForCard(it); }, 300);
+  }
+
+  function closeCard() {
+    $('#sheet').classList.remove('on');
+    $('#scrim').classList.remove('on');
+    document.body.classList.remove('card');
+    S.sel = null;
+    try { history.replaceState(null, '', location.pathname + (params.get('key') ? '?key=' + params.get('key') : '')); } catch (e) {}
+    if (S.map) renderPins();
+  }
+
+  /* ═══════════════ 5. 검색 ═══════════════ */
+  var hits = [], hitCur = -1;
+  function searchList(q) {
+    var n = norm(q);
+    if (!n) return [];
+    var out = [];
+    ITEMS.forEach(function (it) {
+      var hay = norm([it.k, it.nm, it.lab, it.pl, it.dg, it.sg, it.ln].join(' '));
+      if (hay.indexOf(n) < 0) return;
+      var sc = 0;
+      if (norm(it.k).indexOf(n) === 0) sc += 6;
+      if (norm(it.lab).indexOf(n) === 0) sc += 4;
+      if (norm(it.dg).indexOf(n) === 0) sc += 3;
+      if (norm(it.ln).indexOf(n) === 0) sc += 2;
+      if (it.t === '역세권') sc += 1;
+      out.push({ it: it, sc: sc });
+    });
+    out.sort(function (a, b) { return b.sc - a.sc || a.it.k.localeCompare(b.it.k); });
+    return out.slice(0, 9).map(function (x) { return x.it; });
+  }
+
+  function renderSearch(q) {
+    var drop = $('#drop');
+    hits = searchList(q);
+    hitCur = hits.length ? 0 : -1;
+    if (!q.trim()) { drop.classList.remove('on'); drop.innerHTML = ''; return; }
+    if (!hits.length) {
+      drop.innerHTML = '<div class="em">‘' + esc(q) + '’ 검색 결과가 없습니다</div>';
+      drop.classList.add('on');
+      return;
+    }
+    drop.innerHTML = hits.map(function (it, i) {
+      var title = it.lab || it.k;
+      return '<div class="hit' + (i === 0 ? ' cur' : '') + '" data-i="' + i + '" role="option">' +
+        '<span class="tag t-' + esc(it.t) + '">' + esc(it.t) + '</span>' +
+        '<span class="t">' + esc(title) + '</span>' +
+        '<span class="s">' + esc(it.sg) + (it.dg ? ' ' + esc(it.dg) : '') + '</span></div>';
+    }).join('');
+    drop.classList.add('on');
+  }
+
+  function closeSearch() {
+    $('#drop').classList.remove('on');
+    $('#q').blur();
+  }
+
+  function pickHit(i) {
+    var it = hits[i]; if (!it) return;
+    $('#q').value = '';
+    closeSearch();
+    if (S.district !== 'all' && it.sg !== S.district) { S.district = 'all'; updateChips(); }
+    choose(it);
+  }
+
+  function bindSearch() {
+    var q = $('#q'), drop = $('#drop');
+    q.addEventListener('input', function () { renderSearch(q.value); });
+    q.addEventListener('focus', function () { if (q.value.trim()) renderSearch(q.value); });
+    q.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!hits.length) return;
+        e.preventDefault();
+        hitCur = (hitCur + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length;
+        drop.querySelectorAll('.hit').forEach(function (h, i) { h.classList.toggle('cur', i === hitCur); });
+      } else if (e.key === 'Enter') {
+        e.preventDefault(); pickHit(hitCur < 0 ? 0 : hitCur);
+      } else if (e.key === 'Escape') { closeSearch(); }
+    });
+    drop.addEventListener('mousedown', function (e) {
+      var h = e.target.closest('.hit'); if (!h) return;
+      e.preventDefault(); pickHit(+h.dataset.i);
+    });
+    document.addEventListener('click', function (e) {
+      if (!e.target.closest('.searchrow')) drop.classList.remove('on');
+    });
+  }
+
+  /* ═══════════════ 6. 카카오맵 ═══════════════ */
+  function initMap() {
+    var map = new kakao.maps.Map($('#map'), {
+      center: new kakao.maps.LatLng(CFG.HOME.lat, CFG.HOME.lon),
+      level: CFG.HOME.level
+    });
+    S.map = map;
+    map.setMapTypeId(kakao.maps.MapTypeId.ROADMAP);
+    kakao.maps.event.addListener(map, 'idle', function () { renderPins(); });
+    kakao.maps.event.addListener(map, 'zoom_changed', function () { renderPins(); });
+
+    S.ready = true;
+    $('#fallback').hidden = true;
+    $('#keyBtn').hidden = false;
+    document.body.classList.remove('nomap');
+    fitAll();
+    renderPins();
+    updateChips();
+    setTimeout(function () { try { map.relayout(); } catch (e) {} }, 120);
+
+    // 딥링크 ?item=범물역  /  ?d=수성구  /  ?t=단지내
+    var d = params.get('d'); if (d) { setDistrict(d); }
+    var t = params.get('t'); if (t) { setType(t); }
+    var ik = params.get('item');
+    if (ik && (IDX[ik] || IDX[decodeURIComponent(ik)])) {
+      var it = IDX[ik] || IDX[decodeURIComponent(ik)];
+      focusItem(it);
+    } else {
+      showHint();
+    }
+  }
+
+  function fitAll() {
+    if (!S.map || !ITEMS.length) return;
+    var b = new kakao.maps.LatLngBounds();
+    ITEMS.forEach(function (i) { b.extend(new kakao.maps.LatLng(i.lat, i.lon)); });
+    try { S.map.setBounds(b, 70, 46, 150, 46); } catch (e) {}
+  }
+
+  // 카드에 가려지지 않게 핀을 화면 위쪽(모바일)·왼쪽(데스크톱)으로 살짝 옮긴다
+  function recenterForCard(it) {
+    if (!S.map || !S.map.getProjection) return;
+    try {
+      var proj = S.map.getProjection();
+      if (!proj || !proj.containerPointFromCoords) return;
+      var a = proj.containerPointFromCoords(new kakao.maps.LatLng(it.lat, it.lon));
+      var b = proj.containerPointFromCoords(new kakao.maps.LatLng(it.lat + 0.01, it.lon));
+      var c = proj.containerPointFromCoords(new kakao.maps.LatLng(it.lat, it.lon + 0.01));
+      var pxLat = Math.abs(b.y - a.y) / 0.01, pxLon = Math.abs(c.x - a.x) / 0.01;
+      if (!pxLat || !pxLon) return;
+      var mobile = window.innerWidth < 840;
+      var dLat = mobile ? 150 / pxLat : 0;
+      var dLon = mobile ? 0 : 200 / pxLon;
+      if (!dLat && !dLon) return;
+      S.map.panTo(new kakao.maps.LatLng(it.lat - dLat, it.lon + dLon));
+    } catch (e) {}
+  }
+
+  function focusItem(it) {
+    if (S.district !== 'all' && it.sg !== S.district) { S.district = 'all'; S.type = 'all'; updateChips(); }
+    if (!S.map) { openCard(it); return; }
+    S.map.setCenter(new kakao.maps.LatLng(it.lat, it.lon));
+    S.map.setLevel(CFG.ARRIVE_LEVEL, { animate: false });
+    S.pos = { lat: it.lat, lon: it.lon, sg: it.sg };
+    openCard(it);
+  }
+
+  function showHint() {
+    if (S.hintShown) return; S.hintShown = true;
+    var h = $('#hint');
+    h.classList.add('on');
+    setTimeout(function () { h.classList.remove('on'); }, 3800);
+  }
+
+  /* ═══════════════ 7. 키 설정 / SDK 로드 ═══════════════ */
+  function resolveKey() {
+    var q = params.get('key');
+    if (q) { try { localStorage.setItem('kakao_js_key', q.trim()); } catch (e) {} return q.trim(); }
+    try { var s = localStorage.getItem('kakao_js_key'); if (s) return s.trim(); } catch (e) {}
+    return String(CFG.KAKAO_JS_KEY || '').trim();
+  }
+
+  function openModal(opt) {
+    opt = opt || {};
+    $('#mErr').classList.remove('on');
+    if (opt.error) { $('#mErr').textContent = opt.error; $('#mErr').classList.add('on'); }
+    if (opt.title) $('#mTitle').textContent = opt.title;
+    $('#modal').classList.add('on');
+    setTimeout(function () { $('#keyInput').focus(); }, 60);
+  }
+  function closeModal() { $('#modal').classList.remove('on'); }
+
+  function bootMap() {
+    S.key = resolveKey();
+    if (!S.key && params.get('mock') !== '1') {
+      $('#fallback').hidden = false;
+      $('#keyBtn').hidden = true;
+      document.body.classList.add('nomap');
+      updateChips();
+      openModal({});
+      return;
+    }
+    loadSdk(S.key);
+  }
+
+  function sdkFail(msg) {
+    if (S.ready) return;
+    S.map = null;
+    $('#fallback').hidden = false;
+    $('#keyBtn').hidden = false;
+    openModal({ error: msg || '카카오맵을 열지 못했습니다. 키와 사이트 도메인 등록을 확인해 주세요.' });
+  }
+
+  function loadSdk(key) {
+    $('#fallback').hidden = true;
+    if (params.get('mock') === '1') {
+      var m = document.createElement('script');
+      m.src = 'dev/mock-kakao.js';
+      m.onload = function () { S.mock = true; kakao.maps.load(function () { try { initMap(); } catch (e) { sdkFail(e.message); } }); };
+      m.onerror = function () { sdkFail('모의 지도를 불러오지 못했습니다.'); };
+      document.head.appendChild(m);
+      return;
+    }
+    var s = document.createElement('script');
+    s.src = 'https://dapi.kakao.com/v2/maps/sdk.js?appkey=' + encodeURIComponent(key) + '&autoload=false&libraries=services,clusterer';
+    s.onload = function () {
+      if (!window.kakao || !kakao.maps) { sdkFail('키를 확인해 주세요. (SDK 응답 없음)'); return; }
+      kakao.maps.load(function () {
+        try { initMap(); } catch (e) { sdkFail('지도 초기화 실패: ' + e.message); }
+      });
+    };
+    s.onerror = function () {
+      sdkFail('키가 올바르지 않거나, 이 사이트 도메인이 카카오에 등록되지 않았습니다. (Web 플랫폼에 https://acesond.github.io 등록)');
+    };
+    document.head.appendChild(s);
+    setTimeout(function () { if (!S.ready) sdkFail('카카오맵이 응답하지 않습니다. 키와 도메인 등록을 확인해 주세요.'); }, 9000);
+  }
+
+  function bindKeyModal() {
+    $('#fbKey').addEventListener('click', function () { openModal({}); });
+    $('#keyBtn').addEventListener('click', function () { openModal({ title: '카카오 JavaScript 키 바꾸기' }); });
+    $('#mClose').addEventListener('click', closeModal);
+    $('#modal').addEventListener('click', function (e) { if (e.target === $('#modal')) closeModal(); });
+    $('#keySave').addEventListener('click', saveKey);
+    $('#keyInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveKey(); });
+    function saveKey() {
+      var v = $('#keyInput').value.trim().replace(/\s/g, '');
+      if (v.length < 20) {
+        $('#mErr').textContent = 'JavaScript 키가 너무 짧습니다. 앱 키 화면의 32자리 키를 붙여넣어 주세요.';
+        $('#mErr').classList.add('on'); return;
+      }
+      try { localStorage.setItem('kakao_js_key', v); } catch (e) {}
+      var u = new URL(location.href);
+      u.searchParams.delete('key');
+      u.searchParams.set('k', String(Date.now()));   // 캐시 무시하고 새로 열기
+      location.href = u.toString();
+    }
+  }
+
+  /* ═══════════════ 8. 이벤트 묶기 ═══════════════ */
+  function bindUI() {
+    $('#satBtn').addEventListener('click', function () {
+      if (!S.map) { toast('키를 넣으면 위성 지도가 열립니다'); return; }
+      S.sat = !S.sat;
+      S.map.setMapTypeId(S.sat ? kakao.maps.MapTypeId.HYBRID : kakao.maps.MapTypeId.ROADMAP);
+      this.classList.toggle('on', S.sat);
+      this.querySelector('.lbl').textContent = S.sat ? '일반' : '위성';
+      this.setAttribute('aria-pressed', String(S.sat));
+    });
+    $('#zin').addEventListener('click', function () { if (S.map) S.map.setLevel(S.map.getLevel() - 1, { animate: true }); });
+    $('#zout').addEventListener('click', function () { if (S.map) S.map.setLevel(S.map.getLevel() + 1, { animate: true }); });
+    $('#zhome').addEventListener('click', function () { S.district = 'all'; updateChips(); closeCard(); goHome(); renderPins(); });
+    $('#scrim').addEventListener('click', closeCard);
+
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { closeSearch(); closeCard(); closeModal(); }
+      if (e.key === '/' && document.activeElement !== $('#q')) { e.preventDefault(); $('#q').focus(); }
+    });
+
+    // 카드를 아래로 끌어 닫기
+    var sheet = $('#sheet'), grab = $('#grab'), startY = null, dy = 0;
+    function down(y) { startY = y; dy = 0; sheet.classList.add('drag'); }
+    function move(y, ev) {
+      if (startY == null) return;
+      dy = Math.max(0, y - startY);
+      sheet.style.transform = 'translateY(' + dy + 'px)';
+      if (ev) ev.preventDefault();
+    }
+    function up() {
+      if (startY == null) return;
+      sheet.classList.remove('drag');
+      sheet.style.transform = '';
+      if (dy > 90) closeCard();
+      startY = null; dy = 0;
+    }
+    grab.addEventListener('pointerdown', function (e) { down(e.clientY); grab.setPointerCapture(e.pointerId); });
+    grab.addEventListener('pointermove', function (e) { move(e.clientY, e); });
+    grab.addEventListener('pointerup', up);
+    grab.addEventListener('pointercancel', up);
+
+    var rz;
+    window.addEventListener('resize', function () {
+      clearTimeout(rz);
+      rz = setTimeout(function () { if (S.map) { try { S.map.relayout(); } catch (e) {} renderPins(); } }, 160);
+    });
+
+    // 핀 클릭이 지도 클릭으로 새지 않게
+    $('#map').addEventListener('click', function () { closeSearch(); });
+  }
+
+  /* ═══════════════ 9. 시작 ═══════════════ */
+  function start() {
+    buildChips();
+    bindSearch();
+    bindUI();
+    bindKeyModal();
+    updateChips();
+    bootMap();
+  }
+
+  // 테스트·디버그용
+  window.__app = {
+    state: function () { return { district: S.district, type: S.type, sel: S.sel && S.sel.k, busy: S.busy, mock: S.mock, ready: S.ready, sat: S.sat, level: S.map ? S.map.getLevel() : null }; },
+    total: function () { return ITEMS.length; },
+    visible: function () { return visibleItems().length; },
+    pinStats: function () {
+      var pins = document.querySelectorAll('.pinwrap').length;
+      var clusters = document.querySelectorAll('.cl').length;
+      var sum = pins;
+      document.querySelectorAll('.cl b').forEach(function (b) { sum += parseInt(b.textContent, 10) || 0; });
+      return { pins: pins, clusters: clusters, countSum: sum };
+    },
+    modeFor: modeFor,
+    choose: function (k) { var it = IDX[k]; if (it) choose(it); },
+    open: function (k) { var it = IDX[k]; if (it) openCard(it); },
+    district: setDistrict,
+    type: setType,
+    keyModal: openModal,
+    focus: function (k) { var it = IDX[k]; if (it) focusItem(it); }
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();
