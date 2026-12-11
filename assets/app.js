@@ -1,6 +1,6 @@
 /* ══════════════════════════════════════════════════════════════════
    대구 상가시세 지도 (카카오맵 JS SDK)
-   395개 상권 핀 · 구·시 바로가기 · 검색 · 유형 필터 · 위성 전환 ·
+   398개 상권 핀 · 구·시 바로가기 · 검색 · 유형 필터 · 위성 전환 ·
    도보/자동차/기차/비행기 이동 연출 · 상세 카드(PDF·MD·길찾기)
    ══════════════════════════════════════════════════════════════════ */
 (function () {
@@ -196,7 +196,7 @@
     var proj = S.map.getProjection && S.map.getProjection();
     var cp = proj && proj.containerPointFromCoords ? function (ll) { return proj.containerPointFromCoords(ll); } : null;
 
-    // 화면 밖 핀은 그리지 않는다(드래그할 때 395개를 매 프레임 옮기지 않도록)
+    // 화면 밖 핀은 그리지 않는다(드래그할 때 398개를 매 프레임 옮기지 않도록)
     var mw = $('#map').clientWidth || 390, mh = $('#map').clientHeight || 600;
     if (cp) {
       items = items.filter(function (it) {
