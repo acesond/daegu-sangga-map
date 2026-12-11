@@ -4,3 +4,4 @@ __pycache__/
 *.pyc
 build_data.py
 .DS_Store
+deploy.sh
