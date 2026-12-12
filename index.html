@@ -24,6 +24,9 @@
         <h1>상가시세 지도 <span class="cnt" id="totalChip">501곳</span></h1>
       </div>
       <div class="tools">
+        <button class="iconbtn fbtn" id="filterBtn" title="필터 접기 · 펼치기" aria-expanded="true" aria-controls="filters">
+          <span class="ico">▾</span><span class="lbl">필터</span>
+        </button>
         <button class="iconbtn" id="satBtn" title="위성사진으로 보기" aria-pressed="false">
           <span class="ico">🛰</span><span class="lbl">위성</span>
         </button>
@@ -32,17 +35,26 @@
         </button>
       </div>
     </div>
-    <div class="searchrow">
-      <div class="search" id="searchBox">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
-        <input id="q" type="search" inputmode="search" autocomplete="off" spellcheck="false"
-               placeholder="상권 · 역 · 동 · 단지 이름으로 찾기" aria-label="상권 검색" aria-autocomplete="list" aria-controls="drop">
-        <kbd>/</kbd>
+    <div class="filters" id="filters">
+      <div class="searchrow">
+        <div class="search" id="searchBox">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+          <input id="q" type="search" inputmode="search" autocomplete="off" spellcheck="false"
+                 placeholder="상권 · 역 · 동 · 단지 이름으로 찾기" aria-label="상권 검색" aria-autocomplete="list" aria-controls="drop">
+          <kbd>/</kbd>
+        </div>
+        <div class="drop" id="drop" role="listbox"></div>
       </div>
-      <div class="drop" id="drop" role="listbox"></div>
+      <nav class="chips" id="guChips" aria-label="구·시 바로가기"></nav>
+      <nav class="chips dongs" id="dongChips" aria-label="동 선택" hidden></nav>
+      <nav class="chips types" id="typeChips" aria-label="유형 필터"></nav>
     </div>
-    <nav class="chips" id="guChips" aria-label="구·시 바로가기"></nav>
-    <nav class="chips types" id="typeChips" aria-label="유형 필터"></nav>
+    <button class="fsum" id="fsum" hidden aria-expanded="false" title="필터 펼치기">
+      <span class="fdot"></span>
+      <span class="ftxt" id="fsumTxt">대구 전체</span>
+      <b class="fcnt" id="fsumCnt">501곳</b>
+      <span class="fchev">▾</span>
+    </button>
   </header>
 
   <main id="main">

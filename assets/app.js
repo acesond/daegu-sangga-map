@@ -31,8 +31,8 @@
 
   var S = {
     key: '', map: null, mock: false, ready: false,
-    district: 'all', type: 'all', sel: null, pos: null, sat: false,
-    overlays: [], trav: null, busy: false, hintShown: false
+    district: 'all', dong: 'all', type: 'all', q: '', sel: null, pos: null, sat: false,
+    overlays: [], trav: null, busy: false, hintShown: false, folded: false
   };
 
   /* ─────────── 유틸 ─────────── */
@@ -73,6 +73,74 @@
     toast._t = setTimeout(function () { t.classList.remove('on'); }, ms || 2400);
   }
 
+  /* ─────────── 동(dg) 정규화 ───────────
+     '성내동 · 북성로', '신천1·2동' 같은 복합·묶음 표기를 칩 하나씩 쓸 수 있는 동 이름들로 나눈다. */
+  var DONG_NONE = '__none__';
+  function dongTokens(raw) {
+    var out = [];
+    String(raw == null ? '' : raw).split(/[,·\/]/).forEach(function (part) {
+      part = String(part).replace(/\s+/g, ' ').trim();
+      if (!part) return;
+      var m = /^([가-힣A-Za-z]+?)((?:\d+[·,]?)+)(동|가)$/.exec(part.replace(/\s+/g, ''));
+      if (m) {                                   // 신천1·2동 → 신천1동, 신천2동
+        (m[2].match(/\d+/g) || []).forEach(function (n) { out.push(m[1] + n + m[3]); });
+        return;
+      }
+      out.push(part);
+    });
+    return out;
+  }
+  function dongLabel(name) { return name === DONG_NONE ? '동 미지정' : name; }
+
+  // 구·유형·검색어를 기준으로 동별 건수 (칩에 쓰는 숫자)
+  function dongStats() {
+    var scope = ITEMS.filter(function (i) {
+      return (S.district === 'all' || i.sg === S.district) &&
+             (S.type === 'all' || i.t === S.type) && matchesQuery(i);
+    });
+    var cnt = {}, order = [];
+    scope.forEach(function (i) {
+      var toks = dongTokens(i.dg);
+      if (!toks.length) toks = [DONG_NONE];
+      toks.forEach(function (t) {
+        if (!(t in cnt)) { cnt[t] = 0; order.push(t); }
+        cnt[t] += 1;
+      });
+    });
+    return {
+      total: scope.length,
+      list: order.map(function (t) { return { name: t, n: cnt[t] }; })
+        .sort(function (a, b) {
+          if (a.name === DONG_NONE) return 1;
+          if (b.name === DONG_NONE) return -1;
+          return b.n - a.n || a.name.localeCompare(b.name, 'ko');
+        })
+    };
+  }
+
+  function renderDongChips() {
+    var nav = $('#dongChips');
+    if (!nav) return;
+    if (S.district === 'all') {                   // 대구 전체에서는 동 줄을 숨긴다
+      nav.hidden = true;
+      nav.innerHTML = '';
+      return;
+    }
+    var st = dongStats();
+    nav.hidden = false;
+    if (!st.total) {
+      nav.innerHTML = '<span class="dnote">이 구는 아직 조사 전입니다</span>';
+      return;
+    }
+    var html = '<button class="chip dong' + (S.dong === 'all' ? ' on' : '') + '" data-g="all">전체 <b>' + st.total + '</b></button>';
+    html += st.list.map(function (d) {
+      return '<button class="chip dong' + (S.dong === d.name ? ' on' : '') + '" data-g="' + esc(d.name) +
+        '" title="' + esc(dongLabel(d.name)) + ' · ' + d.n + '곳">' + esc(dongLabel(d.name)) +
+        ' <b>' + d.n + '</b></button>';
+    }).join('');
+    nav.innerHTML = html;
+  }
+
   /* ═══════════════ 1. 화면 골격 ═══════════════ */
   function buildChips() {
     var gu = $('#guChips');
@@ -98,6 +166,12 @@
       var b = e.target.closest('.chip'); if (!b) return;
       setType(b.dataset.t);
     });
+
+    var dn = $('#dongChips');
+    dn.addEventListener('click', function (e) {
+      var b = e.target.closest('.chip'); if (!b) return;
+      setDong(b.dataset.g);
+    });
   }
 
   function updateChips() {
@@ -105,30 +179,49 @@
     document.querySelectorAll('#guChips .chip').forEach(function (c) {
       c.classList.toggle('on', c.dataset.d === S.district);
     });
+    renderDongChips();
     document.querySelectorAll('#typeChips .chip').forEach(function (c) {
       c.classList.toggle('on', c.dataset.t === S.type);
       c.classList.toggle('t-on', c.dataset.t !== 'all' && c.dataset.t === S.type);
     });
-    // 유형 칩 숫자는 현재 구·시 기준으로
-    var base = S.district === 'all' ? ITEMS : ITEMS.filter(function (i) { return i.sg === S.district; });
+    // 유형 칩 숫자는 현재 구·시 + 동 + 검색어 기준으로
+    var base = ITEMS.filter(function (i) {
+      return (S.district === 'all' || i.sg === S.district) && matchesDong(i) && matchesQuery(i);
+    });
     document.querySelectorAll('#typeChips .chip').forEach(function (c) {
       var b = c.querySelector('b'); if (!b) return;
       var t = c.dataset.t;
       b.textContent = t === 'all' ? base.length : base.filter(function (i) { return i.t === t; }).length;
     });
-    $('#totalChip').textContent = (S.district === 'all' && S.type === 'all')
+    $('#totalChip').textContent = (S.district === 'all' && S.dong === 'all' && S.type === 'all' && !S.q.trim())
       ? META.total + '곳' : vis.length + '곳';
     $('#totalChip').title = vis.length + '곳 표시 중';
+    renderFilterSummary();
+  }
+
+  function matchesDong(i) {
+    if (S.dong === 'all') return true;
+    var toks = dongTokens(i.dg);
+    if (!toks.length) return S.dong === DONG_NONE;
+    return toks.indexOf(S.dong) >= 0;
+  }
+
+  function matchesQuery(i) {
+    var n = norm(S.q);
+    if (!n) return true;
+    return norm([i.k, i.nm, i.lab, i.pl, i.dg, i.sg, i.ln].join(' ')).indexOf(n) >= 0;
   }
 
   function visibleItems() {
     return ITEMS.filter(function (i) {
-      return (S.district === 'all' || i.sg === S.district) && (S.type === 'all' || i.t === S.type);
+      return (S.district === 'all' || i.sg === S.district) && matchesDong(i) && matchesQuery(i) &&
+             (S.type === 'all' || i.t === S.type);
     });
   }
 
   function setDistrict(name) {
     S.district = name;
+    S.dong = 'all';                       // 구를 바꾸면 동 선택은 초기화
     if (S.sel && name !== 'all' && S.sel.sg !== name) closeCard();
     updateChips();
     if (!S.map) { if (name !== 'all') toast('키를 넣으면 지도가 이동합니다'); return; }
@@ -152,6 +245,39 @@
     renderPins();
     if (S.sel && t !== 'all' && S.sel.t !== t) closeCard();
   }
+
+  function setDong(name) {
+    S.dong = name || 'all';
+    if (S.sel && !(visibleItems().some(function (i) { return i.i === S.sel.i; }))) closeCard();
+    updateChips();
+    renderPins();
+    var its = visibleItems();
+    if (S.map && its.length) flyBounds(its);
+    if (!its.length) toast('조건에 맞는 상권이 없습니다');
+  }
+
+  /* ─────────── 필터 접기·펼치기 ─────────── */
+  function renderFilterSummary() {
+    var txt = S.district === 'all' ? '대구 전체' : S.district;
+    if (S.district !== 'all' && S.dong !== 'all') txt += ' · ' + dongLabel(S.dong);
+    if (S.type !== 'all') txt += ' · ' + S.type;
+    if (S.q.trim()) txt += " · '" + S.q.trim() + "'";
+    var t = $('#fsumTxt'); if (t) t.textContent = txt;
+    var c = $('#fsumCnt'); if (c) c.textContent = visibleItems().length + '곳';
+    var s = $('#fsum'); if (s) s.title = txt + ' · 필터 펼치기';
+  }
+
+  function setFolded(on) {
+    S.folded = !!on;
+    document.body.classList.toggle('folded', S.folded);
+    var b = $('#filterBtn');
+    if (b) { b.setAttribute('aria-expanded', String(!S.folded)); b.title = S.folded ? '필터 펼치기' : '필터 접기'; }
+    var s = $('#fsum');
+    if (s) { s.hidden = !S.folded; s.setAttribute('aria-expanded', String(S.folded)); }
+    renderFilterSummary();
+    if (S.map) setTimeout(function () { try { S.map.relayout(); } catch (e) {} renderPins(); }, 260);
+  }
+  function toggleFilters() { setFolded(!S.folded); }
 
   function goHome() {
     if (!S.map) return;
@@ -429,8 +555,8 @@
     if (!it) return;
     if (S.busy) return;
     // 다른 구·시/유형으로 넘어가면 필터를 풀어 목적지 핀이 보이게 한다
-    if ((S.district !== 'all' && it.sg !== S.district) || (S.type !== 'all' && it.t !== S.type)) {
-      S.district = 'all'; S.type = 'all'; updateChips();
+    if ((S.district !== 'all' && it.sg !== S.district) || (S.type !== 'all' && it.t !== S.type) || !matchesDong(it)) {
+      S.district = 'all'; S.dong = 'all'; S.type = 'all'; updateChips();
     }
     if (S.sel && S.sel.i === it.i) { openCard(it); return; }
     if (!S.map) { openCard(it); return; }
@@ -560,14 +686,20 @@
   function pickHit(i) {
     var it = hits[i]; if (!it) return;
     $('#q').value = '';
+    S.q = '';
     closeSearch();
-    if (S.district !== 'all' && it.sg !== S.district) { S.district = 'all'; updateChips(); }
+    if (S.district !== 'all' && it.sg !== S.district) { S.district = 'all'; S.dong = 'all'; updateChips(); }
     choose(it);
   }
 
   function bindSearch() {
-    var q = $('#q'), drop = $('#drop');
-    q.addEventListener('input', function () { renderSearch(q.value); });
+    var q = $('#q'), drop = $('#drop'), qt = null;
+    q.addEventListener('input', function () {
+      renderSearch(q.value);
+      S.q = q.value;                      // 검색어도 핀·목록 필터로 함께 건다(AND)
+      clearTimeout(qt);
+      qt = setTimeout(function () { updateChips(); renderPins(); }, 180);
+    });
     q.addEventListener('focus', function () { if (q.value.trim()) renderSearch(q.value); });
     q.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -612,9 +744,10 @@
     if (!applyDeepLink()) showHint();
   }
 
-  // 주소의 ?d= ?t= ?item= 을 반영. 카드를 열었으면 true
+  // 주소의 ?d= ?g= ?t= ?item= 을 반영. 카드를 열었으면 true
   function applyDeepLink() {
-    var d = params.get('d'); if (d) { S.district = d; updateChips(); if (S.map) setDistrict(d); }
+    var d = params.get('d'); if (d) { S.district = d; if (S.map) setDistrict(d); else updateChips(); }
+    var g = params.get('g'); if (g && S.district !== 'all' && dongTokens(g).length) { S.dong = dongTokens(g)[0]; if (S.map) setDong(S.dong); else updateChips(); }
     var t = params.get('t'); if (t && TYPE_ORDER.indexOf(t) >= 0) { S.type = t; updateChips(); }
     var ik = params.get('item');
     var it = ik ? (IDX[ik] || IDX[decodeURIComponent(ik)]) : null;
@@ -649,7 +782,7 @@
   }
 
   function focusItem(it) {
-    if (S.district !== 'all' && it.sg !== S.district) { S.district = 'all'; S.type = 'all'; updateChips(); }
+    if (S.district !== 'all' && it.sg !== S.district) { S.district = 'all'; S.dong = 'all'; S.type = 'all'; updateChips(); }
     if (!S.map) { openCard(it); return; }
     S.map.setCenter(new kakao.maps.LatLng(it.lat, it.lon));
     S.map.setLevel(CFG.ARRIVE_LEVEL, { animate: false });
@@ -762,8 +895,10 @@
     });
     $('#zin').addEventListener('click', function () { if (S.map) S.map.setLevel(S.map.getLevel() - 1, { animate: true }); });
     $('#zout').addEventListener('click', function () { if (S.map) S.map.setLevel(S.map.getLevel() + 1, { animate: true }); });
-    $('#zhome').addEventListener('click', function () { S.district = 'all'; updateChips(); closeCard(); goHome(); renderPins(); });
+    $('#zhome').addEventListener('click', function () { S.district = 'all'; S.dong = 'all'; updateChips(); closeCard(); goHome(); renderPins(); });
     $('#scrim').addEventListener('click', closeCard);
+    $('#filterBtn').addEventListener('click', toggleFilters);
+    $('#fsum').addEventListener('click', function () { setFolded(false); });
 
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') { closeSearch(); closeCard(); closeModal(); }
@@ -834,7 +969,7 @@
 
   // 테스트·디버그용
   window.__app = {
-    state: function () { return { district: S.district, type: S.type, sel: S.sel && S.sel.k, busy: S.busy, mock: S.mock, ready: S.ready, sat: S.sat, level: S.map ? S.map.getLevel() : null }; },
+    state: function () { return { district: S.district, dong: S.dong, type: S.type, q: S.q, folded: S.folded, sel: S.sel && S.sel.k, busy: S.busy, mock: S.mock, ready: S.ready, sat: S.sat, level: S.map ? S.map.getLevel() : null }; },
     total: function () { return ITEMS.length; },
     visible: function () { return visibleItems().length; },
     pinStats: function () {
@@ -848,6 +983,9 @@
     choose: function (k) { var it = IDX[k]; if (it) choose(it); },
     open: function (k) { var it = IDX[k]; if (it) openCard(it); },
     district: setDistrict,
+    dong: setDong,
+    dongs: function () { return dongStats(); },
+    fold: setFolded,
     type: setType,
     keyModal: openModal,
     focus: function (k) { var it = IDX[k]; if (it) focusItem(it); }
