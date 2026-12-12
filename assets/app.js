@@ -904,7 +904,7 @@
       if (e.key === 'Escape') { closeSearch(); closeCard(); closeModal(); }
       var ae = document.activeElement;
       var typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA');
-      if (e.key === '/' && !typing && !$('#modal').classList.contains('on')) { e.preventDefault(); $('#q').focus(); }
+      if (e.key === '/' && !typing && !$('#modal').classList.contains('on')) { e.preventDefault(); if (S.folded) setFolded(false); $('#q').focus(); }
     });
 
     // 카드를 아래로 끌어 닫기

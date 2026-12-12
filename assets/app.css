@@ -76,8 +76,10 @@ h1 .cnt{font-family:var(--ui);font-size:10.5px;font-weight:700;color:var(--accen
 .hit .em{font-size:11px;color:var(--muted);padding:10px 12px}
 
 /* 필터 접기·펼치기 */
-.filters{overflow:hidden;max-height:460px;transition:max-height .24s ease,opacity .18s ease,margin .2s ease}
-body.folded .filters{max-height:0;opacity:0;pointer-events:none}
+.filters{overflow:hidden;max-height:460px;visibility:visible;
+  transition:max-height .24s ease,opacity .18s ease,visibility 0s linear 0s}
+body.folded .filters{max-height:0;opacity:0;pointer-events:none;visibility:hidden;
+  transition:max-height .24s ease,opacity .12s ease,visibility 0s linear .24s}
 .fsum{display:none;width:100%;margin-top:6px;align-items:center;gap:7px;height:30px;padding:0 10px;
   border:1px solid var(--line);border-radius:999px;background:var(--card);cursor:pointer;text-align:left;
   font-size:11.5px;font-weight:700;color:var(--ink-2);box-shadow:var(--shadow-sm);transition:.15s}
