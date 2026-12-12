@@ -1,6 +1,6 @@
 /* ══════════════════════════════════════════════════════════════════
    대구 상가시세 지도 (카카오맵 JS SDK)
-   440개 상권 핀 · 구·시 바로가기 · 검색 · 유형 필터 · 위성 전환 ·
+   455개 상권 핀 · 구·시 바로가기 · 검색 · 유형 필터 · 위성 전환 ·
    도보/자동차/기차/비행기 이동 연출 · 상세 카드(PDF·MD·길찾기)
    ══════════════════════════════════════════════════════════════════ */
 (function () {
@@ -458,6 +458,8 @@
     var rec = it.rec || 'none';
     var v = verdictText(it);
     var hasR = !!it.r, hasS = !!it.s, hasH = !!it.h, hasRate = !!it.rate;
+    // 값이 길면(범위 표기 등) 카드 칸에서 잘리지 않게 글자를 줄인다
+    var mc = function (v) { return String(v || '').length > 9 ? ' long' : ''; };
     return '' +
       '<div class="s-head">' +
         '<div class="l">' +
@@ -469,8 +471,8 @@
         '<button class="x" id="shClose" aria-label="닫기">✕</button>' +
       '</div>' +
       '<div class="mets">' +
-        '<div><i>1층 월세</i><b class="' + (hasR ? '' : 'na') + '">' + esc(it.r || '—') + '</b></div>' +
-        '<div><i>1층 매매</i><b class="' + (hasS ? '' : 'na') + '">' + esc(it.s || '—') + '</b></div>' +
+        '<div><i>1층 월세</i><b class="' + (hasR ? mc(it.r).trim() : 'na') + '">' + esc(it.r || '—') + '</b></div>' +
+        '<div><i>1층 매매</i><b class="' + (hasS ? mc(it.s).trim() : 'na') + '">' + esc(it.s || '—') + '</b></div>' +
         '<div><i>수익률</i><b class="' + (hasRate ? '' : 'na') + '">' + esc(it.rate || '—') + '</b></div>' +
         '<div class="wide"><i>배후 세대</i><b class="' + (hasH ? '' : 'na') + '">' + esc(it.h || '—') + '</b></div>' +
       '</div>' +

@@ -228,6 +228,7 @@ h1 .cnt{font-family:var(--ui);font-size:10.5px;font-weight:700;color:var(--accen
 .mets b{display:block;font-size:15px;font-weight:800;letter-spacing:-.03em;margin-top:2px;white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis}
 .mets b.na{color:var(--faint);font-weight:600;font-size:13px}
+.mets b.long{font-size:12px;letter-spacing:-.045em}
 .mets .wide{grid-column:1/-1;border-top:1px solid var(--line);border-right:0;display:flex;align-items:baseline;gap:6px}
 .mets .wide i{flex:none}
 .mets .wide b{font-size:13px;margin:0}
