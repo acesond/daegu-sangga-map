@@ -36,6 +36,41 @@
   };
 
   /* ─────────── 유틸 ─────────── */
+  /* ─────────── 핀 겹침 방지(미세 오프셋) ───────────
+     같은 좌표·45m 안에 붙은 핀은 작은 원 위에 20~40m씩 흩어 놓는다.
+     데이터에 dlat/dlon이 있으면 그대로 쓰고, 없으면(옛 데이터·재빌드) 여기서 한 번 계산한다.
+     lat/lon(실좌표)은 그대로 두고 그리는 위치만 옮긴다 — 길찾기·거리 계산은 실좌표. */
+  var SPREAD_M = 45;
+  function ensureSpreads() {
+    if (!ITEMS.length || ITEMS.spreadDone) return;
+    for (var q = 0; q < ITEMS.length; q++) { if (ITEMS[q].dlat !== undefined) { ITEMS.spreadDone = true; return; } }
+    var n = ITEMS.length, parent = new Array(n);
+    for (var i = 0; i < n; i++) parent[i] = i;
+    function find(x) { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+    for (var a = 0; a < n; a++) {
+      for (var b = a + 1; b < n; b++) {
+        var A = ITEMS[a], B = ITEMS[b];
+        if (Math.abs(A.lat - B.lat) > 0.0012 || Math.abs(A.lon - B.lon) > 0.0015) continue;
+        if (hav(A, B) * 1000 < SPREAD_M) { var ra = find(a), rb = find(b); if (ra !== rb) parent[rb] = ra; }
+      }
+    }
+    var groups = {};
+    for (var j = 0; j < n; j++) { var r = find(j); (groups[r] = groups[r] || []).push(j); }
+    Object.keys(groups).forEach(function (r) {
+      var arr = groups[r]; if (arr.length < 2) return;
+      var R = arr.length <= 4 ? 22 : (arr.length <= 8 ? 30 : 38);
+      arr.forEach(function (idx, k) {
+        var ang = -Math.PI / 2 + 2 * Math.PI * k / arr.length;
+        var it = ITEMS[idx];
+        it.dlat = (R * Math.sin(ang)) / 110540;
+        it.dlon = (R * Math.cos(ang)) / (111320 * Math.cos(it.lat * Math.PI / 180));
+      });
+    });
+    ITEMS.spreadDone = true;
+  }
+  function plat(it) { return it.lat + (it.dlat || 0); }
+  function plon(it) { return it.lon + (it.dlon || 0); }
+
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -313,6 +348,7 @@
 
   function renderPins() {
     if (!S.map) return;
+    ensureSpreads();
     clearOverlays();
     var level = S.map.getLevel();
     var items = visibleItems();
@@ -326,7 +362,7 @@
     var mw = $('#map').clientWidth || 390, mh = $('#map').clientHeight || 600;
     if (cp) {
       items = items.filter(function (it) {
-        var p = cp(new kakao.maps.LatLng(it.lat, it.lon));
+        var p = cp(new kakao.maps.LatLng(plat(it), plon(it)));
         return p.x > -90 && p.x < mw + 90 && p.y > -110 && p.y < mh + 110;
       });
     }
@@ -343,7 +379,7 @@
       items.slice().sort(function (a, b) { return hav(c, a) - hav(c, b); }).forEach(function (it) {
         if (Object.keys(labelled).length >= cap + (S.sel ? 1 : 0)) return;
         if (labelled[it.i]) return;
-        var p = cp ? cp(new kakao.maps.LatLng(it.lat, it.lon)) : null;
+        var p = cp ? cp(new kakao.maps.LatLng(plat(it), plon(it))) : null;
         if (!p) return;
         if (p.x < -30 || p.x > cw + 30 || p.y < 62 || p.y > ch - 6) return;
         var txt = it.pl || it.k;
@@ -363,7 +399,7 @@
     // 줌 레벨이 낮으면(멀면) 묶어서 표시
     var buckets = {};
     items.forEach(function (it) {
-      var p = cp ? cp(new kakao.maps.LatLng(it.lat, it.lon)) : { x: it.lon * 1000, y: -it.lat * 1000 };
+      var p = cp ? cp(new kakao.maps.LatLng(plat(it), plon(it))) : { x: plon(it) * 1000, y: -plat(it) * 1000 };
       var key = Math.floor(p.x / cell) + ':' + Math.floor(p.y / cell);
       (buckets[key] = buckets[key] || []).push(it);
     });
@@ -371,7 +407,7 @@
     var groups = [];
     Object.keys(buckets).forEach(function (k) {
       var arr = buckets[k], la = 0, lo = 0;
-      arr.forEach(function (it) { la += it.lat; lo += it.lon; });
+      arr.forEach(function (it) { la += plat(it); lo += plon(it); });
       la /= arr.length; lo /= arr.length;
       var p = cp ? cp(new kakao.maps.LatLng(la, lo)) : { x: 0, y: 0 };
       for (var i = 0; i < groups.length; i++) {
@@ -407,7 +443,7 @@
     el.innerHTML = (showLabel ? '<span class="plab">' + esc(it.pl || it.k) + '</span>' : '') +
       '<span class="pin" style="--c:' + COLORS[it.t] + '"></span>';
     el.addEventListener('click', function (e) { e.stopPropagation(); choose(it); });
-    overlay(new kakao.maps.LatLng(it.lat, it.lon), el, S.sel && S.sel.i === it.i ? 12 : 2);
+    overlay(new kakao.maps.LatLng(plat(it), plon(it)), el, S.sel && S.sel.i === it.i ? 12 : 2);
   }
 
   function drawCluster(ll, n, color, arr) {
