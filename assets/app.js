@@ -17,6 +17,20 @@
   var IDX = {};            // k → item
   ITEMS.forEach(function (it) { IDX[it.k] = it; IDX[it.nm] = IDX[it.nm] || it; });
 
+  // 옛 이름·통칭 별칭 → 현재 항목 (별칭 → 항목 k/nm)
+  // 대구광역시 고시 제2024-220호: 2호선 '대공원역' → '수성알파시티역'
+  var ALIAS = { '대공원역': '수성알파시티역' };
+  var ALIAS_REV = {};      // item.k → [별칭…]  (검색·핀 필터에도 함께 건다)
+  Object.keys(ALIAS).forEach(function (a) {
+    var it = IDX[ALIAS[a]];
+    if (!it) return;
+    IDX[a] = it;
+    (ALIAS_REV[it.k] = ALIAS_REV[it.k] || []).push(a);
+  });
+  function nameHay(it) {
+    return [it.k, it.nm, it.lab, it.pl, it.dg, it.sg, it.ln].concat(ALIAS_REV[it.k] || []);
+  }
+
   var COLORS = { '역세권': '#1E64D6', '일반': '#DE7C00', '단지내': '#17864B' };
   var TYPE_ORDER = ['역세권', '일반', '단지내'];
   var MODE = {
@@ -244,7 +258,7 @@
   function matchesQuery(i) {
     var n = norm(S.q);
     if (!n) return true;
-    return norm([i.k, i.nm, i.lab, i.pl, i.dg, i.sg, i.ln].join(' ')).indexOf(n) >= 0;
+    return norm(nameHay(i).join(' ')).indexOf(n) >= 0;
   }
 
   function visibleItems() {
@@ -680,7 +694,7 @@
     if (!n) return [];
     var out = [];
     ITEMS.forEach(function (it) {
-      var hay = norm([it.k, it.nm, it.lab, it.pl, it.dg, it.sg, it.ln].join(' '));
+      var hay = norm(nameHay(it).join(' '));
       if (hay.indexOf(n) < 0) return;
       var sc = 0;
       if (norm(it.k).indexOf(n) === 0) sc += 6;
