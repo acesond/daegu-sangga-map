@@ -1,6 +1,6 @@
 /* ══════════════════════════════════════════════════════════════════
    대구 상가시세 지도 (카카오맵 JS SDK)
-   501개 상권 핀 · 구·시 바로가기 · 검색 · 유형 필터 · 위성 전환 ·
+   상권 핀(건수는 data/items.js 기준) · 구·시 바로가기 · 검색 · 유형 필터 · 위성 전환 ·
    도보/자동차/기차/비행기 이동 연출 · 상세 카드(PDF·MD·길찾기)
    ══════════════════════════════════════════════════════════════════ */
 (function () {
@@ -14,8 +14,34 @@
   var DATA = window.SURVEY || { meta: {}, items: [] };
   var ITEMS = DATA.items || [];
   var META = DATA.meta || {};
-  var IDX = {};            // k → item
-  ITEMS.forEach(function (it) { IDX[it.k] = it; IDX[it.nm] = IDX[it.nm] || it; });
+
+  // 이름표 정리 — 원본 목록 번호(㉞ · '51 ')와 보고서 메타('(표준 17쪽 보고서 · v1.7.0)')는 화면에서 뺀다.
+  // 코드(D34 등)는 카드 배지로 따로 보이므로 번호가 없어도 구분된다.
+  function cleanLabel(s) {
+    return String(s == null ? '' : s)
+      .replace(/^[\u2460-\u24FF\u2776-\u2793\u3251-\u325F\u32B1-\u32BF]\s*/, '')
+      .replace(/^\d{1,3}\s+(?=[^\d\s])/, '')
+      .replace(/\s*\((?:표준[^()]*보고서[^()]*|v\d+(?:\.\d+)+[^()]*)\)\s*$/, '')
+      .trim();
+  }
+  ITEMS.forEach(function (it) { it.lab = cleanLabel(it.lab); it.pl = cleanLabel(it.pl) || it.pl; });
+
+  // 환승역처럼 같은 이름(k)이 두 번 이상 나오면 노선을 붙인 고유 키(uk)를 만든다.
+  // ?item= 주소·검색 결과·핀 이름표가 노선별로 갈리도록 쓴다.
+  var KCOUNT = {};
+  ITEMS.forEach(function (it) { KCOUNT[it.k] = (KCOUNT[it.k] || 0) + 1; });
+  ITEMS.forEach(function (it) {
+    it.dup = KCOUNT[it.k] > 1;
+    it.uk = it.dup && it.ln ? it.k + ' ' + it.ln : it.k;
+  });
+
+  var IDX = {};            // k·uk·nm → item (같은 k가 여럿이면 k는 첫 항목)
+  ITEMS.forEach(function (it) {
+    IDX[it.uk] = it;
+    IDX[it.k] = IDX[it.k] || it;
+    IDX[it.nm] = IDX[it.nm] || it;
+  });
+  function lineTag(it) { return it.dup && it.ln ? ' (' + it.ln + ')' : ''; }
 
   // 옛 이름·통칭 별칭 → 현재 항목 (별칭 → 항목 k/nm)
   // 대구광역시 고시 제2024-220호: 2호선 '대공원역' → '수성알파시티역'
@@ -342,7 +368,14 @@
     }
     var b = new kakao.maps.LatLngBounds();
     items.forEach(function (i) { b.extend(new kakao.maps.LatLng(i.lat, i.lon)); });
-    S.map.setBounds(b, 84, 52, 150, 52);
+    var sp = sidePad();
+    S.map.setBounds(b, 84, sp, 150, sp);
+  }
+
+  // 좌우 여백 — 폰(좁은 화면)에서 여백을 크게 잡으면 한 단계 더 멀리(레벨 11) 잡혀 대구가 손톱만 해진다
+  function sidePad() {
+    var w = ($('#map') && $('#map').clientWidth) || window.innerWidth;
+    return w < 600 ? 14 : (w < 840 ? 32 : 52);
   }
 
   /* ═══════════════ 2. 핀 그리기 ═══════════════ */
@@ -396,7 +429,7 @@
         var p = cp ? cp(new kakao.maps.LatLng(plat(it), plon(it))) : null;
         if (!p) return;
         if (p.x < -30 || p.x > cw + 30 || p.y < 62 || p.y > ch - 6) return;
-        var txt = it.pl || it.k;
+        var txt = pinText(it);
         var w = Math.min(132, txt.length * 6.9 + 12), h = 19;
         var bx = p.x - w / 2, by = p.y - 30 - h;
         for (var i = 0; i < boxes.length; i++) {
@@ -449,12 +482,16 @@
     });
   }
 
+  function pinText(it) {
+    return (it.pl || it.k) + (it.dup && it.ln ? ' ' + it.ln : '');
+  }
+
   function drawPin(it, level, label) {
     var el = document.createElement('div');
     el.className = 'pinwrap' + (S.sel && S.sel.i === it.i ? ' sel' : '');
-    el.setAttribute('data-k', it.k);
+    el.setAttribute('data-k', it.uk);
     var showLabel = label || (S.sel && S.sel.i === it.i);
-    el.innerHTML = (showLabel ? '<span class="plab">' + esc(it.pl || it.k) + '</span>' : '') +
+    el.innerHTML = (showLabel ? '<span class="plab">' + esc(pinText(it)) + '</span>' : '') +
       '<span class="pin" style="--c:' + COLORS[it.t] + '"></span>';
     el.addEventListener('click', function (e) { e.stopPropagation(); choose(it); });
     overlay(new kakao.maps.LatLng(plat(it), plon(it)), el, S.sel && S.sel.i === it.i ? 12 : 2);
@@ -618,7 +655,29 @@
     var t = String(it.rt || '').trim();
     t = t.replace(/^판정\s*[—:·-]\s*/, '').replace(/^판정은\s*/, '').replace(/^판정\s+/, '');
     if (!t) t = it.rec === 'buy' ? '매매 추천' : (it.rec === 'hold' ? '보류' : '판정 자료 없음');
-    return t;
+    return trimCut(t);
+  }
+
+  // 데이터의 판정 요약은 앞부분만 잘라 온 것이 많다('…수익률은 0.78~2.86%이고 확').
+  // 문장이 중간에서 끊겼으면 끊긴 조각을 정리하고 '…'를 붙여, 전문은 PDF·MD에서 보게 한다.
+  function trimCut(t) {
+    var cutNum = /\d\.$/.test(t);                 // '…수익률은 1.02~7.' 처럼 숫자 중간에서 끊김
+    if (!cutNum && (/[.)）\]%!?…]$/.test(t) || /(없음|미달|검토|보류|가정|\d건)$/.test(t))) return t;
+    if (cutNum) {
+      t = t.replace(/\s*\S*\d\.$/, '');            // 끊긴 숫자 토막은 통째로 뺀다
+    } else {
+      var b = t.lastIndexOf('. ');
+      if (b > 0 && t.length - b < 14) return t.slice(0, b + 1);   // 끊긴 꼬리가 짧으면 앞 문장까지만
+      t = t.replace(/\s+[\d,.]+$/, '').replace(/\s+[가-힣]{1,2}$/, '');   // 단위 없는 숫자·한두 글자 토막
+    }
+    return t.replace(/[\s—·,:-]+$/, '') + '…';
+  }
+
+  // 4자리 이상 숫자에 쉼표(1680만 → 1,680만). 소수점 아래는 건드리지 않는다.
+  function fmtNum(v) {
+    return String(v || '').replace(/(^|[^\d.,])(\d{4,})(?=[^\d,]|$)/g, function (m, p, n) {
+      return p + n.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    });
   }
   function recLabel(rec) { return rec === 'buy' ? '추천' : rec === 'hold' ? '보류' : '판정'; }
 
@@ -629,11 +688,12 @@
 
   function cardHTML(it) {
     var title = it.lab || it.k;
-    var code = (it.nm && it.nm !== title) ? it.nm : '';
+    var code = (it.nm && it.nm !== title) ? it.nm : (it.dup ? it.ln : '');
     var sub = [it.sg, it.dg, it.ln].filter(Boolean);
     var rec = it.rec || 'none';
     var v = verdictText(it);
-    var hasR = !!it.r, hasS = !!it.s, hasH = !!it.h, hasRate = !!it.rate;
+    var r = fmtNum(it.r), s = fmtNum(it.s);
+    var hasR = !!r, hasS = !!s, hasH = !!it.h, hasRate = !!it.rate;
     // 값이 길면(범위 표기 등) 카드 칸에서 잘리지 않게 글자를 줄인다
     var mc = function (v) { return String(v || '').length > 9 ? ' long' : ''; };
     return '' +
@@ -647,10 +707,11 @@
         '<button class="x" id="shClose" aria-label="닫기">✕</button>' +
       '</div>' +
       '<div class="mets">' +
-        '<div><i>1층 월세</i><b class="' + (hasR ? mc(it.r).trim() : 'na') + '">' + esc(it.r || '—') + '</b></div>' +
-        '<div><i>1층 매매</i><b class="' + (hasS ? mc(it.s).trim() : 'na') + '">' + esc(it.s || '—') + '</b></div>' +
+        '<div><i title="계약면적 평당 월세">1층 월세</i><b class="' + (hasR ? mc(r).trim() : 'na') + '">' + esc(r || '—') + '</b></div>' +
+        '<div><i title="전용면적 평당 매매가">1층 매매</i><b class="' + (hasS ? mc(s).trim() : 'na') + '">' + esc(s || '—') + '</b></div>' +
         '<div><i>수익률</i><b class="' + (hasRate ? '' : 'na') + '">' + esc(it.rate || '—') + '</b></div>' +
-        '<div class="wide"><i>배후 세대</i><b class="' + (hasH ? '' : 'na') + '">' + esc(it.h || '—') + '</b></div>' +
+        '<div class="wide"><i>배후 세대</i><b class="' + (hasH ? '' : 'na') + '">' + esc(it.h || '—') + '</b>' +
+          '<span class="unit">월세 계약평당 · 매매 전용평당</span></div>' +
       '</div>' +
       '<div class="verdict ' + rec + '"><span class="vl">' + recLabel(rec) + '</span><p>' + esc(v) + '</p></div>' +
       '<div class="acts">' +
@@ -673,7 +734,7 @@
     renderPins();
     var btn = $('#shClose');
     if (btn) btn.addEventListener('click', closeCard);
-    try { history.replaceState(null, '', '?item=' + encodeURIComponent(it.k)); } catch (e) {}
+    try { history.replaceState(null, '', '?item=' + encodeURIComponent(it.uk)); } catch (e) {}
     if (S.map) setTimeout(function () { recenterForCard(it); }, 300);
   }
 
@@ -719,7 +780,7 @@
       return;
     }
     drop.innerHTML = hits.map(function (it, i) {
-      var title = it.lab || it.k;
+      var title = (it.lab || it.k) + lineTag(it);
       return '<div class="hit' + (i === 0 ? ' cur' : '') + '" data-i="' + i + '" role="option">' +
         '<span class="tag t-' + esc(it.t) + '">' + esc(it.t) + '</span>' +
         '<span class="t">' + esc(title) + '</span>' +
@@ -783,7 +844,8 @@
 
     S.ready = true;
     $('#fallback').hidden = true;
-    $('#keyBtn').hidden = false;
+    // 배포본(config.js)에 키가 들어 있으면 방문자에게 '키' 버튼은 필요 없다 — 키가 없거나 실패했을 때만 보인다
+    $('#keyBtn').hidden = !!String(CFG.KAKAO_JS_KEY || '').trim();
     document.body.classList.remove('nomap');
     fitAll();
     renderPins();
@@ -809,7 +871,8 @@
     if (!S.map || !ITEMS.length) return;
     var b = new kakao.maps.LatLngBounds();
     ITEMS.forEach(function (i) { b.extend(new kakao.maps.LatLng(i.lat, i.lon)); });
-    try { S.map.setBounds(b, 70, 46, 150, 46); } catch (e) {}
+    var sp = Math.min(sidePad(), 46);
+    try { S.map.setBounds(b, 70, sp, 150, sp); } catch (e) {}
   }
 
   // 카드에 가려지지 않게 핀을 화면 위쪽(모바일)·왼쪽(데스크톱)으로 살짝 옮긴다
