@@ -15,6 +15,14 @@
   var ITEMS = DATA.items || [];
   var META = DATA.meta || {};
 
+  // 확인된 값 정정(data/value_fixes.js) — items.js를 다시 빌드해 같은 오류(old)가 되살아났을 때만 덮어쓴다.
+  // 값이 old와 다르면(빌드가 고쳐졌거나 새 조사값) 건드리지 않는다.
+  (window.VALUE_FIXES || []).forEach(function (fx) {
+    ITEMS.forEach(function (it) {
+      if (it.k === fx.k && String(it[fx.f] == null ? '' : it[fx.f]) === String(fx.old)) it[fx.f] = fx['new'];
+    });
+  });
+
   // 이름표 정리 — 원본 목록 번호(㉞ · '51 ')와 보고서 메타('(표준 17쪽 보고서 · v1.7.0)')는 화면에서 뺀다.
   // 코드(D34 등)는 카드 배지로 따로 보이므로 번호가 없어도 구분된다.
   function cleanLabel(s) {
