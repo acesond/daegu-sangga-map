@@ -1,10 +1,12 @@
-# 대구 상가시세 지도 (카카오맵)
+# 대구·부산 상가시세 지도 (카카오맵)
 
-대구 848 · 경산 5 — **853개 상권**(역세권 94 · 일반 463 · 단지내 296)의
+대구 848 · 경산 5 — **853개 상권**(역세권 94 · 일반 463 · 단지내 296)과
+부산 **완료분 169개 상권**(역세권 121 · 단지내 48 — 1호선 42 · 2호선 76 · 3호선 17 · 4호선 14 · 동해선 17 · 부산김해 3, 2026-12-27 생성 시점)의
 1층 월세·매매·배후 세대·수익률·판정을 카카오맵 정식 타일 위에서 보는 웹앱입니다.
 
 - 주소: <https://acesond.github.io/daegu-sangga-map/>
 - 저장소: <https://github.com/acesond/daegu-sangga-map>
+- 부산 탭 미리보기: `feat/busan-tab` 브랜치 (승인 전까지 `main`·`gh-pages` 라이브는 건드리지 않음)
 
 ## 1. 카카오 키 넣기 (한 곳)
 
@@ -37,6 +39,11 @@ window.APP_CONFIG = {
 ## 2. 기능
 
 - **853개 핀** — 역세권(파랑) · 일반(주황) · 단지내(초록), 줌 단계별 클러스터/이름표 자동 조절
+- **상단 지역 탭 `대구` / `부산`** — 탭을 누르면 그 지역 전체가 화면에 들어오게 중심·줌이 자동으로 이동하고 검색·필터·카드는 초기화됩니다.
+  - **대구**(기본): 기존 853곳·구/시 칩·동 칩·유형(역세권·일반·단지내)·이동 연출·카드 그대로.
+  - **부산**: 1단 **노선 칩**(1호선 · 2호선 · 3호선 · 4호선 · 동해선 · 부산김해, 노선 색 점) → 그 노선의 **구·군 칩** → 유형(**역세권·단지내**). 핀·클러스터 색은 노선 색이고 범례도 노선 색으로 바뀝니다.
+    카드에는 1층 월세·1층 매매·수익률·배후 세대·판정에 더해 **승하차**와 1층 자료가 없을 때의 **3층 월세** 보조 줄이 붙고,
+    📄 PDF·📝 MD는 `acesond/pickle-team-workspace` GitHub 링크로 열립니다(JSON·MD에 Google Drive 링크가 있으면 📁 버튼도 함께).
 - **상단 바** — 대구 전체 · 중 · 동 · 서 · 남 · 북 · 수성 · 달서 · 달성 · 군위 · 경산시 / 검색 / 유형 필터 / 🛰 위성 전환
 - **구 아래 동 필터** — 구를 고르면 그 구의 법정동 칩이 건수와 함께 줄로 붙습니다(건수 많은 순 → 가나다순).
   동 칩은 유형·검색어와 함께 AND로 걸려 지도 핀·건수가 같이 줄어듭니다. 다른 구로 넘어가거나 `대구 전체`로 돌아가면 동 선택은 풀립니다.
@@ -49,6 +56,7 @@ window.APP_CONFIG = {
 - **상세 카드** — 1층 월세 · 1층 매매 · 수익률 · 배후 세대 · 판정 + 📄 PDF · 📝 MD · 🗺️ 카카오맵 길찾기
 - 딥링크: `?item=범물역`, `?d=수성구`, `?g=범어동`, `?t=단지내`
   (환승역처럼 이름이 같은 항목은 노선을 붙임: `?item=반월당역 2호선`. 노선 없이 `?item=반월당역`이면 첫 노선)
+- 부산 딥링크: `?region=busan`, `?region=busan&line=l2&gu=수영구`, `?region=busan&t=단지내`, `?region=busan&item=부산-206`
 
 ## 3. 핀 좌표 정확도
 
@@ -75,19 +83,42 @@ window.APP_CONFIG = {
 ## 4. 파일
 
 ```
-index.html          화면 골격
+index.html          화면 골격 (상단 대구/부산 지역 탭 포함)
 config.js           ★ 키·첫 화면·이동 기준 설정 (고치는 곳은 여기 하나)
 assets/app.css      스타일
-assets/app.js       지도·핀·클러스터·이동 연출·카드·검색
-data/items.js       window.SURVEY = {meta, items[853]}  (빌드 산출물)
+assets/app.js       지도·핀·클러스터·이동 연출·카드·검색·지역 탭
+data/items.js       window.SURVEY = {meta, items[853]}        (대구, 빌드 산출물)
+data/busan_items.js window.SURVEY_BUSAN = {meta, items[169]}  (부산, 빌드 산출물)
+scripts/build_busan_items.py      outputs/busan → data/busan_items.js 빌드·동기화 스크립트
+scripts/busan_coords_cache.json   부산 핀 좌표 캐시 (code → [lat, lon, 출처])
+scripts/busan_station_master.json 부산 도시철도 역 좌표 (OSM Overpass, ODbL · © OpenStreetMap contributors)
 dev/mock-kakao.js   개발용 모의 지도 (?mock=1, 실제 카카오 타일 아님)
 ```
 
 `data/items.js`는 상가시세조사 작업공간의 `work/map/appdata.json`(기존 455건 + 신규분, 현재 853건)에 신규 완료분을 병합해 생성합니다.
+`data/busan_items.js`는 `acesond/pickle-team-workspace` 의 `outputs/busan/` 아래 완료분 JSON·PDF·MD를 읽어 생성합니다.
 
 ## 5. 데이터 갱신
 
 상가시세조사 작업공간에서 `build_data.py`로 `data/items.js`를 다시 만들고 이 저장소에 커밋합니다.
+
+### 부산 탭 (`outputs/busan` → `data/busan_items.js`)
+
+부산 135역(+단지내) 완료분이 팀 저장소에 새로 올라오면 **스크립트 하나만 다시 실행**합니다.
+
+```bash
+python3 scripts/build_busan_items.py                 # 팀 저장소 자동 클론/갱신(.cache/team-ws) → data/busan_items.js
+python3 scripts/build_busan_items.py --src /path/to/pickle-team-workspace   # 이미 받아 둔 체크아웃 사용
+python3 scripts/build_busan_items.py --geocode       # 좌표를 못 찾은 새 항목을 OSM Nominatim 으로 검색(초당 1회)
+```
+
+- 원본은 `outputs/busan/` 아래의 역·일반상가·단지내상가 조사 JSON(폴더 이름이 `_` 로 시작하는 `_data`·`_maps`·`_standard` 등은 제외)이고,
+  같은 폴더의 `.pdf`·`.md` 는 `git ls-tree` 로 이름만 읽어 GitHub `blob/main` 링크로 붙입니다. (`--filter=blob:none` sparse 클론이라 PDF 본문은 받지 않습니다.)
+- 카드 값: `kpi` 에서 1층 월세(계약 평당)·1층 매매(전용 평당)·배후 세대, `recommend.candidates[].verdict` 에서 실질 수익률 범위, `conclusion.recommend_note` 를 판정 요약으로 씁니다.
+- 좌표: ① `scripts/busan_coords_cache.json` → ② 조사 JSON 안의 좌표(`points[].latlon`·`kakao`·`중심 35.xx·129.xx`) → ③ 역 좌표 마스터(`scripts/busan_station_master.json`) → ④ 단지내(-D)는 주소 지오코딩(`--geocode`) → ⑤ 안 되면 기준역 주변 오프셋(`ref.offset`, 카드에 `※ 근사 위치` 표시).
+  2026-12-27 기준 169곳 중 12개 단지내 핀(`220-D 서면e-편한세상`·`234-D 화명롯데캐슬카이저` 등 부산 2호선 4배치)이 ⑤에 해당합니다.
+- 노선·유형·구·군 건수는 스크립트가 `meta` 에 계산해 넣고, 스크립트 실행 끝에 누락된 PDF·MD·좌표와 건수 요약을 출력합니다.
+  (2026-12-27 생성: 169건 · PDF·MD·좌표 누락 0건 · 수익률 169건 채움 · Google Drive 링크는 현재 0건 · 원본 SHA는 `data/busan_items.js` 의 `meta.source_sha`)
 
 ## 6. 배포
 
@@ -100,6 +131,9 @@ dev/mock-kakao.js   개발용 모의 지도 (?mock=1, 실제 카카오 타일 �
 git add -A && git commit -m "..." && git push origin main
 git push origin main:gh-pages
 ```
+
+> **부산 탭 미리보기는 `feat/busan-tab` 브랜치에만 있습니다.** 승인 전까지 위 `main`/`gh-pages` 푸시는 하지 않습니다.
+> 미리보기 스크린샷은 `preview_shots/` 에 있습니다.
 
 > GitHub 저장소 **Settings → Pages → Source**를 `main` / `(root)`로 바꾸면 gh-pages 브랜치는 지워도 됩니다.
 

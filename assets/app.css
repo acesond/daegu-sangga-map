@@ -34,6 +34,17 @@ a{color:inherit}
 .hdr::after{content:'';position:absolute;left:0;right:0;bottom:-4px;height:4px;pointer-events:none;
   background:linear-gradient(to bottom,rgba(40,34,20,.10),transparent)}
 .top{display:flex;align-items:center;gap:10px;min-width:0}
+/* 지역 전환 탭 (대구 / 부산) */
+.regiontabs{display:flex;gap:4px;margin-top:8px;padding:3px;width:100%;max-width:230px;
+  background:var(--paper-2);border:1px solid var(--line);border-radius:12px}
+.rtab{flex:1;height:31px;border:0;border-radius:9px;background:transparent;color:var(--muted);
+  font-size:13px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  letter-spacing:-.01em;transition:background .15s,color .15s,box-shadow .15s}
+.rtab:hover{color:var(--ink)}
+.rtab.on{background:var(--ink);color:#fff;box-shadow:var(--shadow-sm)}
+.rtab .new{font-size:8px;font-weight:800;letter-spacing:.05em;padding:1px 4px;border-radius:4px;
+  border:1px solid color-mix(in srgb,var(--accent) 45%,transparent);color:var(--accent);line-height:1.2}
+.rtab.on .new{color:#fff;border-color:rgba(255,255,255,.5)}
 .brand{min-width:0;flex:1}
 .kick{display:flex;align-items:center;gap:6px;font-size:9.5px;letter-spacing:.14em;color:var(--muted);font-weight:600;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -120,6 +131,9 @@ body.folded .iconbtn.fbtn{color:var(--accent);border-color:color-mix(in srgb,var
 .chip.dong.on b{color:rgba(255,255,255,.6)}
 .chips.dongs .dnote{font-size:11px;color:var(--faint);font-weight:600;padding:2px 2px}
 .chip .dot{width:7px;height:7px;border-radius:50%;background:var(--c);flex:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--c) 22%,transparent)}
+.chip.on .dot{box-shadow:0 0 0 2px rgba(255,255,255,.42)}
+body[data-region="busan"] .chips.dongs::before{content:'구·군'}
+body[data-region="busan"] .legend{flex-wrap:wrap;border-radius:14px;max-width:calc(100% - 68px);gap:2px 9px}
 .chip.t-on{border-color:var(--c);color:var(--c);background:color-mix(in srgb,var(--c) 9%,transparent)}
 .chip.t-on b{color:color-mix(in srgb,var(--c) 70%,var(--muted))}
 
@@ -321,6 +335,7 @@ body.folded .iconbtn.fbtn{color:var(--accent);border-color:color-mix(in srgb,var
 /* ───────────── 데스크톱 ───────────── */
 @media (min-width:840px){
   .hdr{padding:13px 24px 10px}
+  .regiontabs{max-width:260px;margin-top:9px}
   .top{flex-wrap:wrap}
   .brand{flex:0 0 auto;margin-right:6px}
   h1{font-size:23px}

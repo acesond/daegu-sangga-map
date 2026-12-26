@@ -5,3 +5,4 @@ __pycache__/
 build_data.py
 .DS_Store
 deploy.sh
+.cache/
