@@ -11,17 +11,22 @@
     WALK_KM: 1.5, ARRIVE_LEVEL: 4
   }, window.APP_CONFIG || {});
 
-  var DATA = window.SURVEY || { meta: {}, items: [] };
-  var ITEMS = DATA.items || [];
-  var META = DATA.meta || {};
-
-  // 확인된 값 정정(data/value_fixes.js) — items.js를 다시 빌드해 같은 오류(old)가 되살아났을 때만 덮어쓴다.
-  // 값이 old와 다르면(빌드가 고쳐졌거나 새 조사값) 건드리지 않는다.
-  (window.VALUE_FIXES || []).forEach(function (fx) {
-    ITEMS.forEach(function (it) {
-      if (it.k === fx.k && String(it[fx.f] == null ? '' : it[fx.f]) === String(fx.old)) it[fx.f] = fx['new'];
-    });
-  });
+  // ── 지역(탭) 정의 — 대구(기존 853곳) / 부산(outputs/busan → data/busan_items.js) ──
+  var REGION_DEFS = {
+    daegu: {
+      key: 'daegu', name: '대구', kicker: '대구광역시 · 역별 상가시세조사',
+      allLabel: '대구 전체', home: CFG.HOME,
+      data: window.SURVEY || { meta: {}, items: [] },
+      qPlaceholder: '상권 · 역 · 동 · 단지 이름으로 찾기', homeTitle: '대구 전체'
+    },
+    busan: {
+      key: 'busan', name: '부산', kicker: '부산광역시 · 역별 상가시세조사',
+      allLabel: '부산 전체',
+      data: window.SURVEY_BUSAN || { meta: {}, items: [] },
+      qPlaceholder: '상권 · 역 · 구 · 단지 이름으로 찾기', homeTitle: '부산 전체'
+    }
+  };
+  var DATA = null, ITEMS = [], META = {}, IDX = {}, ALIAS = {}, ALIAS_REV = {};
 
   // 이름표 정리 — 원본 목록 번호(㉞ · '51 ')와 보고서 메타('(표준 17쪽 보고서 · v1.7.0)')는 화면에서 뺀다.
   // 코드(D34 등)는 카드 배지로 따로 보이므로 번호가 없어도 구분된다.
@@ -32,41 +37,51 @@
       .replace(/\s*\((?:표준[^()]*보고서[^()]*|v\d+(?:\.\d+)+[^()]*)\)\s*$/, '')
       .trim();
   }
-  ITEMS.forEach(function (it) { it.lab = cleanLabel(it.lab); it.pl = cleanLabel(it.pl) || it.pl; });
 
-  // 환승역처럼 같은 이름(k)이 두 번 이상 나오면 노선을 붙인 고유 키(uk)를 만든다.
-  // ?item= 주소·검색 결과·핀 이름표가 노선별로 갈리도록 쓴다.
-  var KCOUNT = {};
-  ITEMS.forEach(function (it) { KCOUNT[it.k] = (KCOUNT[it.k] || 0) + 1; });
-  ITEMS.forEach(function (it) {
-    it.dup = KCOUNT[it.k] > 1;
-    it.uk = it.dup && it.ln ? it.k + ' ' + it.ln : it.k;
-  });
-
-  var IDX = {};            // k·uk·nm → item (같은 k가 여럿이면 k는 첫 항목)
-  ITEMS.forEach(function (it) {
-    IDX[it.uk] = it;
-    IDX[it.k] = IDX[it.k] || it;
-    IDX[it.nm] = IDX[it.nm] || it;
-  });
+  // 지역 데이터를 현재 컨텍스트(ITEMS/META/IDX)로 올린다. 탭 전환 때마다 불린다.
+  function applyRegionData(region) {
+    var def = REGION_DEFS[region] || REGION_DEFS.daegu;
+    DATA = def.data || { meta: {}, items: [] };
+    ITEMS = DATA.items || [];
+    META = DATA.meta || {};
+    // 확인된 값 정정(data/value_fixes.js) — 대구 items.js 를 다시 빌드해 같은 오류(old)가 되살아났을 때만 덮어쓴다.
+    (window.VALUE_FIXES || []).forEach(function (fx) {
+      ITEMS.forEach(function (it) {
+        if (it.k === fx.k && String(it[fx.f] == null ? '' : it[fx.f]) === String(fx.old)) it[fx.f] = fx['new'];
+      });
+    });
+    ITEMS.forEach(function (it) { it.lab = cleanLabel(it.lab); it.pl = cleanLabel(it.pl) || it.pl; });
+    // 환승역처럼 같은 이름(k)이 두 번 이상 나오면 노선을 붙인 고유 키(uk)를 만든다.
+    var KCOUNT = {};
+    ITEMS.forEach(function (it) { KCOUNT[it.k] = (KCOUNT[it.k] || 0) + 1; });
+    ITEMS.forEach(function (it) {
+      it.dup = KCOUNT[it.k] > 1;
+      it.uk = it.dup && it.ln ? it.k + ' ' + it.ln : it.k;
+    });
+    IDX = {};
+    ITEMS.forEach(function (it) {
+      IDX[it.uk] = it;
+      IDX[it.k] = IDX[it.k] || it;
+      IDX[it.nm] = IDX[it.nm] || it;
+    });
+    // 옛 이름·통칭 별칭 → 현재 항목 (대구광역시 고시 제2024-220호: 2호선 대공원역 → 수성알파시티역)
+    ALIAS = region === 'daegu' ? { '대공원역': '수성알파시티역' } : {};
+    ALIAS_REV = {};
+    Object.keys(ALIAS).forEach(function (a) {
+      var it = IDX[ALIAS[a]];
+      if (!it) return;
+      IDX[a] = it;
+      (ALIAS_REV[it.k] = ALIAS_REV[it.k] || []).push(a);
+    });
+  }
   function lineTag(it) { return it.dup && it.ln ? ' (' + it.ln + ')' : ''; }
-
-  // 옛 이름·통칭 별칭 → 현재 항목 (별칭 → 항목 k/nm)
-  // 대구광역시 고시 제2024-220호: 2호선 '대공원역' → '수성알파시티역'
-  var ALIAS = { '대공원역': '수성알파시티역' };
-  var ALIAS_REV = {};      // item.k → [별칭…]  (검색·핀 필터에도 함께 건다)
-  Object.keys(ALIAS).forEach(function (a) {
-    var it = IDX[ALIAS[a]];
-    if (!it) return;
-    IDX[a] = it;
-    (ALIAS_REV[it.k] = ALIAS_REV[it.k] || []).push(a);
-  });
   function nameHay(it) {
     return [it.k, it.nm, it.lab, it.pl, it.dg, it.sg, it.ln].concat(ALIAS_REV[it.k] || []);
   }
 
   var COLORS = { '역세권': '#1E64D6', '일반': '#DE7C00', '단지내': '#17864B' };
   var TYPE_ORDER = ['역세권', '일반', '단지내'];
+  var BUSAN_TYPES = ['역세권', '단지내'];       // 부산 탭 유형(역 주변 상권 / 단지내상가)
   var MODE = {
     walk:  { e: '🚶', n: '도보',   c: '#14625A', dur: [950, 1350] },
     car:   { e: '🚗', n: '자동차', c: '#9A731D', dur: [1150, 1550] },
@@ -78,10 +93,25 @@
   var params = new URLSearchParams(location.search);
 
   var S = {
-    key: '', map: null, mock: false, ready: false,
+    region: 'daegu', key: '', map: null, mock: false, ready: false,
     district: 'all', dong: 'all', type: 'all', q: '', sel: null, pos: null, sat: false,
     overlays: [], trav: null, busy: false, hintShown: false, folded: false
   };
+
+  /* ─────────── 지역(탭) 도우미 ───────────
+     대구: district=구·시, dong=동.  부산: district=노선 키(l1…), dong=구·군. */
+  function isBusan() { return S.region === 'busan'; }
+  function regionDef() { return REGION_DEFS[S.region] || REGION_DEFS.daegu; }
+  function typeOrder() { return isBusan() ? BUSAN_TYPES : TYPE_ORDER; }
+  function lineInfo(key) {
+    var ls = META.lines || [];
+    for (var i = 0; i < ls.length; i++) if (ls[i].key === key) return ls[i];
+    return null;
+  }
+  function lineColor(key) { var l = lineInfo(key); return l ? l.color : '#1E64D6'; }
+  function itemColor(it) { return isBusan() ? lineColor(it.lnk) : COLORS[it.t]; }
+  function inDistrict(i) { return S.district === 'all' || (isBusan() ? i.lnk === S.district : i.sg === S.district); }
+  function inSub(i) { return S.dong === 'all' || (isBusan() ? i.sg === S.dong : matchesDong(i)); }
 
   /* ─────────── 유틸 ─────────── */
   /* ─────────── 핀 겹침 방지(미세 오프셋) ───────────
@@ -137,7 +167,8 @@
   // 광역권/도시 구분 — 같은 도시면 거리로 도보/자동차, 다른 도시면 기차, 다른 광역권이면 비행기
   var CITY = { '중구': '대구', '동구': '대구', '서구': '대구', '남구': '대구', '북구': '대구',
                '수성구': '대구', '달서구': '대구', '달성군': '대구', '군위군': '대구', '경산시': '경산' };
-  function regionOf(sg) {
+  function regionOf(sg, region) {
+    if ((region || S.region) === 'busan') return { city: '부산', metro: '부산경남' };   // 부산 탭은 모두 같은 도시
     var city = CITY[sg] || sg || '대구';
     var metro = (city === '대구' || city === '경산') ? '대구경북' : '그밖';
     return { city: city, metro: metro };
@@ -201,9 +232,28 @@
     };
   }
 
+  // 부산: 노선을 고르면 그 노선의 구·군 칩이 둘째 줄에 붙는다
+  function renderGuChipsBusan() {
+    var nav = $('#dongChips');
+    if (S.district === 'all') { nav.hidden = true; nav.innerHTML = ''; return; }
+    var scope = ITEMS.filter(function (i) { return i.lnk === S.district; });
+    var cnt = {};
+    scope.forEach(function (i) { if (i.sg) cnt[i.sg] = (cnt[i.sg] || 0) + 1; });
+    var order = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a] || a.localeCompare(b, 'ko'); });
+    nav.hidden = false;
+    if (!scope.length) { nav.innerHTML = '<span class="dnote">이 노선은 아직 조사 전입니다</span>'; return; }
+    var html = '<button class="chip dong' + (S.dong === 'all' ? ' on' : '') + '" data-g="all">전체 <b>' + scope.length + '</b></button>';
+    html += order.map(function (g) {
+      return '<button class="chip dong' + (S.dong === g ? ' on' : '') + '" data-g="' + esc(g) +
+        '" title="' + esc(g) + ' · ' + cnt[g] + '곳">' + esc(g) + ' <b>' + cnt[g] + '</b></button>';
+    }).join('');
+    nav.innerHTML = html;
+  }
+
   function renderDongChips() {
     var nav = $('#dongChips');
     if (!nav) return;
+    if (isBusan()) { renderGuChipsBusan(); return; }
     if (S.district === 'all') {                   // 대구 전체에서는 동 줄을 숨긴다
       nav.hidden = true;
       nav.innerHTML = '';
@@ -225,31 +275,47 @@
   }
 
   /* ═══════════════ 1. 화면 골격 ═══════════════ */
-  function buildChips() {
+  function renderChips() {
     var gu = $('#guChips');
-    var html = '<button class="chip on" data-d="all">대구 전체 <b>' + META.total + '</b></button>';
-    (META.districts || []).forEach(function (d) {
-      html += '<button class="chip' + (d.n ? '' : ' zero') + '" data-d="' + esc(d.name) + '" title="' +
-        esc(d.name) + ' · ' + d.n + '곳">' + esc(d.name) + ' <b>' + (d.n || '–') + '</b></button>';
-    });
+    var html;
+    if (isBusan()) {
+      // 부산 1단: 노선 칩 (노선 색 점 + 건수)
+      html = '<button class="chip" data-d="all">' + esc(regionDef().allLabel) + ' <b>' + META.total + '</b></button>';
+      (META.lines || []).forEach(function (l) {
+        if (!l.n) return;
+        html += '<button class="chip" data-d="' + esc(l.key) + '" style="--c:' + esc(l.color) + '" title="' +
+          esc(l.name) + ' · ' + l.n + '곳"><span class="dot"></span>' + esc(l.name) + ' <b>' + l.n + '</b></button>';
+      });
+    } else {
+      html = '<button class="chip on" data-d="all">대구 전체 <b>' + META.total + '</b></button>';
+      (META.districts || []).forEach(function (d) {
+        html += '<button class="chip' + (d.n ? '' : ' zero') + '" data-d="' + esc(d.name) + '" title="' +
+          esc(d.name) + ' · ' + d.n + '곳">' + esc(d.name) + ' <b>' + (d.n || '–') + '</b></button>';
+      });
+    }
     gu.innerHTML = html;
-    gu.addEventListener('click', function (e) {
-      var b = e.target.closest('.chip'); if (!b) return;
-      setDistrict(b.dataset.d);
-    });
 
     var ty = $('#typeChips');
     ty.innerHTML = '<button class="chip on" data-t="all">전체 <b>' + META.total + '</b></button>' +
-      TYPE_ORDER.map(function (t) {
+      typeOrder().map(function (t) {
         var n = (META.types || []).filter(function (x) { return x.name === t; })[0];
         return '<button class="chip" data-t="' + t + '" style="--c:' + COLORS[t] + '">' +
           '<span class="dot"></span>' + t + ' <b>' + (n ? n.n : '') + '</b></button>';
       }).join('');
+  }
+
+  function buildChips() {
+    renderChips();
+    var gu = $('#guChips');
+    gu.addEventListener('click', function (e) {
+      var b = e.target.closest('.chip'); if (!b) return;
+      setDistrict(b.dataset.d);
+    });
+    var ty = $('#typeChips');
     ty.addEventListener('click', function (e) {
       var b = e.target.closest('.chip'); if (!b) return;
       setType(b.dataset.t);
     });
-
     var dn = $('#dongChips');
     dn.addEventListener('click', function (e) {
       var b = e.target.closest('.chip'); if (!b) return;
@@ -267,9 +333,9 @@
       c.classList.toggle('on', c.dataset.t === S.type);
       c.classList.toggle('t-on', c.dataset.t !== 'all' && c.dataset.t === S.type);
     });
-    // 유형 칩 숫자는 현재 구·시 + 동 + 검색어 기준으로
+    // 유형 칩 숫자는 현재 구·시(부산: 노선)·동(부산: 구·군)·검색어 기준으로
     var base = ITEMS.filter(function (i) {
-      return (S.district === 'all' || i.sg === S.district) && matchesDong(i) && matchesQuery(i);
+      return inDistrict(i) && inSub(i) && matchesQuery(i);
     });
     document.querySelectorAll('#typeChips .chip').forEach(function (c) {
       var b = c.querySelector('b'); if (!b) return;
@@ -297,20 +363,20 @@
 
   function visibleItems() {
     return ITEMS.filter(function (i) {
-      return (S.district === 'all' || i.sg === S.district) && matchesDong(i) && matchesQuery(i) &&
+      return inDistrict(i) && inSub(i) && matchesQuery(i) &&
              (S.type === 'all' || i.t === S.type);
     });
   }
 
   function setDistrict(name) {
     S.district = name;
-    S.dong = 'all';                       // 구를 바꾸면 동 선택은 초기화
-    if (S.sel && name !== 'all' && S.sel.sg !== name) closeCard();
+    S.dong = 'all';                       // 구(부산: 노선)를 바꾸면 아래 선택은 초기화
+    if (S.sel && name !== 'all' && !inDistrict(S.sel)) closeCard();
     updateChips();
     if (!S.map) { if (name !== 'all') toast('키를 넣으면 지도가 이동합니다'); return; }
     if (name === 'all') { goHome(); }
     else {
-      var its = ITEMS.filter(function (i) { return i.sg === name; });
+      var its = ITEMS.filter(function (i) { return isBusan() ? i.lnk === name : i.sg === name; });
       if (!its.length) {
         var c = (META.centers || {})[name];
         if (c) { S.map.setCenter(new kakao.maps.LatLng(c[0], c[1])); S.map.setLevel(8); }
@@ -341,8 +407,11 @@
 
   /* ─────────── 필터 접기·펼치기 ─────────── */
   function renderFilterSummary() {
-    var txt = S.district === 'all' ? '대구 전체' : S.district;
-    if (S.district !== 'all' && S.dong !== 'all') txt += ' · ' + dongLabel(S.dong);
+    var txt;
+    if (S.district === 'all') txt = regionDef().allLabel;
+    else if (isBusan()) { var li = lineInfo(S.district); txt = li ? li.name : S.district; }
+    else txt = S.district;
+    if (S.district !== 'all' && S.dong !== 'all') txt += ' · ' + (isBusan() ? S.dong : dongLabel(S.dong));
     if (S.type !== 'all') txt += ' · ' + S.type;
     if (S.q.trim()) txt += " · '" + S.q.trim() + "'";
     var t = $('#fsumTxt'); if (t) t.textContent = txt;
@@ -484,6 +553,13 @@
       if (arr.length === 1) { drawPin(arr[0], level, false); return; }
       if (arr.length === 2 && level >= 7) { arr.forEach(function (it) { drawPin(it, level, false); }); return; }
       var cnt = {};
+      if (isBusan()) {
+        // 부산 탭: 핀 색 = 노선 색. 클러스터는 가장 많은 노선 색을 쓴다.
+        arr.forEach(function (it) { cnt[it.lnk] = (cnt[it.lnk] || 0) + 1; });
+        var ltop = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; })[0];
+        drawCluster(new kakao.maps.LatLng(g.lat, g.lon), arr.length, lineColor(ltop), arr);
+        return;
+      }
       arr.forEach(function (it) { cnt[it.t] = (cnt[it.t] || 0) + 1; });
       var top = TYPE_ORDER.slice().sort(function (a, b) { return (cnt[b] || 0) - (cnt[a] || 0); })[0];
       drawCluster(new kakao.maps.LatLng(g.lat, g.lon), arr.length, COLORS[top], arr);
@@ -500,7 +576,7 @@
     el.setAttribute('data-k', it.uk);
     var showLabel = label || (S.sel && S.sel.i === it.i);
     el.innerHTML = (showLabel ? '<span class="plab">' + esc(pinText(it)) + '</span>' : '') +
-      '<span class="pin" style="--c:' + COLORS[it.t] + '"></span>';
+      '<span class="pin" style="--c:' + itemColor(it) + '"></span>';
     el.addEventListener('click', function (e) { e.stopPropagation(); choose(it); });
     overlay(new kakao.maps.LatLng(plat(it), plon(it)), el, S.sel && S.sel.i === it.i ? 12 : 2);
   }
@@ -628,7 +704,7 @@
   function arrive(it, line, emoOv, mode) {
     emoOv.setMap(null);
     $('#tpT').textContent = '도착';
-    $('#tpD').textContent = it.k;
+    $('#tpD').textContent = isBusan() ? (it.lab || it.k) : it.k;
     $('#tpBar').style.width = '100%';
     setTimeout(function () { $('#travPill').classList.remove('on'); }, 700);
     setTimeout(function () { try { line.setMap(null); } catch (e) {} }, 420);
@@ -649,8 +725,8 @@
   function choose(it) {
     if (!it) return;
     if (S.busy) return;
-    // 다른 구·시/유형으로 넘어가면 필터를 풀어 목적지 핀이 보이게 한다
-    if ((S.district !== 'all' && it.sg !== S.district) || (S.type !== 'all' && it.t !== S.type) || !matchesDong(it)) {
+    // 다른 구·시/유형(부산: 노선·구·군)으로 넘어가면 필터를 풀어 목적지 핀이 보이게 한다
+    if ((S.district !== 'all' && !inDistrict(it)) || (S.type !== 'all' && it.t !== S.type) || !inSub(it)) {
       S.district = 'all'; S.dong = 'all'; S.type = 'all'; updateChips();
     }
     if (S.sel && S.sel.i === it.i) { openCard(it); return; }
@@ -704,6 +780,22 @@
     var hasR = !!r, hasS = !!s, hasH = !!it.h, hasRate = !!it.rate;
     // 값이 길면(범위 표기 등) 카드 칸에서 잘리지 않게 글자를 줄인다
     var mc = function (v) { return String(v || '').length > 9 ? ' long' : ''; };
+    // 부산 카드에만 있는 보조 줄 — 1층 자료가 없어 3층 월세를 실은 경우(rn) · 승하차(rd)
+    var extra = [];
+    if (it.rn) extra.push(esc(it.rn));
+    if (it.rd) extra.push('승하차 <b>' + esc(it.rd) + '</b>');
+    var acts = '';
+    if (it.url) acts += '<a class="primary" href="' + esc(it.url) + '" target="_blank" rel="noopener">📄 PDF 보고서 열기</a>';
+    if (it.murl) acts += '<a href="' + esc(it.murl) + '" target="_blank" rel="noopener">📝 MD 요약</a>';
+    if (it.durl) acts += '<a href="' + esc(it.durl) + '" target="_blank" rel="noopener">📁 Google Drive</a>';
+    acts += '<a href="' + esc(kakaoLink(it)) + '" target="_blank" rel="noopener">🗺️ 카카오맵 길찾기</a>';
+    var foot = isBusan()
+      ? '다른 상권을 누르면 거리에 따라 🚶 도보 · 🚗 자동차로 이동합니다.<br>' +
+        '자료: 부산 상가시세조사 (2026-12) · PDF·MD는 GitHub 저장소에서 열립니다.' +
+        (it.durl ? ' · Google Drive 링크 포함.' : '') +
+        (it.apx ? '<br>※ 이 단지 핀은 기준역 주변의 근사 위치입니다.' : '')
+      : '다른 상권을 누르면 거리에 따라 🚶 도보 · 🚗 자동차 · 🚆 기차 · ✈️ 비행기로 이동합니다.<br>' +
+        '자료: 대구 상가시세조사 (2026-12) · PDF·MD는 Google Drive에서 열립니다.';
     return '' +
       '<div class="s-head">' +
         '<div class="l">' +
@@ -721,14 +813,10 @@
         '<div class="wide"><i>배후 세대</i><b class="' + (hasH ? '' : 'na') + '">' + esc(it.h || '—') + '</b>' +
           '<span class="unit">월세 계약평당 · 매매 전용평당</span></div>' +
       '</div>' +
+      (extra.length ? '<p class="rate-note">' + extra.join(' · ') + '</p>' : '') +
       '<div class="verdict ' + rec + '"><span class="vl">' + recLabel(rec) + '</span><p>' + esc(v) + '</p></div>' +
-      '<div class="acts">' +
-        '<a class="primary" href="' + esc(it.url) + '" target="_blank" rel="noopener">📄 PDF 보고서 열기</a>' +
-        '<a href="' + esc(it.murl) + '" target="_blank" rel="noopener">📝 MD 요약</a>' +
-        '<a href="' + esc(kakaoLink(it)) + '" target="_blank" rel="noopener">🗺️ 카카오맵 길찾기</a>' +
-      '</div>' +
-      '<p class="s-foot">다른 상권을 누르면 거리에 따라 🚶 도보 · 🚗 자동차 · 🚆 기차 · ✈️ 비행기로 이동합니다.<br>' +
-      '자료: 대구 상가시세조사 (2026-12) · PDF·MD는 Google Drive에서 열립니다.</p>';
+      '<div class="acts">' + acts + '</div>' +
+      '<p class="s-foot">' + foot + '</p>';
   }
 
   function openCard(it) {
@@ -742,8 +830,20 @@
     renderPins();
     var btn = $('#shClose');
     if (btn) btn.addEventListener('click', closeCard);
-    try { history.replaceState(null, '', '?item=' + encodeURIComponent(it.uk)); } catch (e) {}
+    writeUrl(it.uk);
     if (S.map) setTimeout(function () { recenterForCard(it); }, 300);
+  }
+
+  // 주소 표시 — 대구는 기존 그대로(?item=…), 부산은 ?region=busan(&item=…)
+  function writeUrl(itemUk) {
+    if (!isBusan()) {
+      try { history.replaceState(null, '', itemUk ? '?item=' + encodeURIComponent(itemUk) : location.pathname + (params.get('key') ? '?key=' + params.get('key') : '')); } catch (e) {}
+      return;
+    }
+    var qs = ['region=busan'];
+    if (params.get('key')) qs.push('key=' + encodeURIComponent(params.get('key')));
+    if (itemUk) qs.push('item=' + encodeURIComponent(itemUk));
+    try { history.replaceState(null, '', '?' + qs.join('&')); } catch (e) {}
   }
 
   function closeCard() {
@@ -752,7 +852,7 @@
     document.body.classList.remove('card');
     if (!S.map) $('#fallback').hidden = false;
     S.sel = null;
-    try { history.replaceState(null, '', location.pathname + (params.get('key') ? '?key=' + params.get('key') : '')); } catch (e) {}
+    writeUrl(null);
     if (S.map) renderPins();
   }
 
@@ -804,10 +904,12 @@
 
   function pickHit(i) {
     var it = hits[i]; if (!it) return;
+    var hadQ = !!S.q;
     $('#q').value = '';
     S.q = '';
     closeSearch();
-    if (S.district !== 'all' && it.sg !== S.district) { S.district = 'all'; S.dong = 'all'; updateChips(); }
+    if (!inDistrict(it) || !inSub(it)) { S.district = 'all'; S.dong = 'all'; updateChips(); }
+    else if (hadQ) { updateChips(); renderPins(); }
     choose(it);
   }
 
@@ -840,10 +942,19 @@
   }
 
   /* ═══════════════ 6. 카카오맵 ═══════════════ */
+  function regionHome() {
+    if (isBusan()) {
+      var c = META.center || { lat: 35.18, lon: 129.06 };
+      return { lat: c.lat, lon: c.lon, level: 8 };
+    }
+    return CFG.HOME;
+  }
+
   function initMap() {
+    var home = regionHome();
     var map = new kakao.maps.Map($('#map'), {
-      center: new kakao.maps.LatLng(CFG.HOME.lat, CFG.HOME.lon),
-      level: CFG.HOME.level
+      center: new kakao.maps.LatLng(home.lat, home.lon),
+      level: home.level
     });
     S.map = map;
     map.setMapTypeId(kakao.maps.MapTypeId.ROADMAP);
@@ -864,8 +975,19 @@
     if (!applyDeepLink()) showHint();
   }
 
-  // 주소의 ?d= ?g= ?t= ?item= 을 반영. 카드를 열었으면 true
+  // 주소의 ?d= ?g= ?t= ?item= (부산은 ?region=busan&line=…&gu=…&t=…&item=…) 을 반영. 카드를 열었으면 true
   function applyDeepLink() {
+    if (isBusan()) {
+      var t = params.get('t'); if (t && typeOrder().indexOf(t) >= 0) { S.type = t; updateChips(); }
+      var line = params.get('line') || params.get('d');
+      if (line && line !== 'all' && lineInfo(line)) { S.district = line; if (S.map) setDistrict(line); else updateChips(); }
+      var gu = params.get('gu') || params.get('g');
+      if (gu && S.district !== 'all') { S.dong = gu; if (S.map) setDong(gu); else updateChips(); }
+      var ikb = params.get('item');
+      var itb = ikb ? (IDX[ikb] || IDX[decodeURIComponent(ikb)]) : null;
+      if (itb) { focusItem(itb); return true; }
+      return false;
+    }
     var d = params.get('d'); if (d) { S.district = d; if (S.map) setDistrict(d); else updateChips(); }
     var g = params.get('g'); if (g && S.district !== 'all' && dongTokens(g).length) { S.dong = dongTokens(g)[0]; if (S.map) setDong(S.dong); else updateChips(); }
     var t = params.get('t'); if (t && TYPE_ORDER.indexOf(t) >= 0) { S.type = t; updateChips(); }
@@ -903,7 +1025,8 @@
   }
 
   function focusItem(it) {
-    if (S.district !== 'all' && it.sg !== S.district) { S.district = 'all'; S.dong = 'all'; S.type = 'all'; updateChips(); }
+    if (S.district !== 'all' && !inDistrict(it)) { S.district = 'all'; S.dong = 'all'; S.type = 'all'; updateChips(); }
+    else if (isBusan() && ((S.dong !== 'all' && it.sg !== S.dong) || (S.type !== 'all' && it.t !== S.type))) { S.dong = 'all'; S.type = 'all'; updateChips(); }
     if (!S.map) { openCard(it); return; }
     S.map.setCenter(new kakao.maps.LatLng(it.lat, it.lon));
     S.map.setLevel(CFG.ARRIVE_LEVEL, { animate: false });
@@ -1059,38 +1182,119 @@
     $('#map').addEventListener('click', function () { closeSearch(); });
   }
 
-  /* ═══════════════ 9. 시작 ═══════════════ */
+  /* ═══════════════ 9. 지역 탭(대구 / 부산) ═══════════════ */
+  function setRegionTabUI(region) {
+    document.querySelectorAll('#regionTabs .rtab').forEach(function (b) {
+      var on = b.dataset.region === region;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+  }
+
+  // 범례 — 대구는 유형 색(역세권·일반·단지내), 부산은 노선 색
+  function renderLegend() {
+    var lg = $('#legend'); if (!lg) return;
+    if (isBusan()) {
+      lg.innerHTML = (META.lines || []).filter(function (l) { return l.n; }).map(function (l) {
+        return '<span><i style="--c:' + esc(l.color) + '"></i>' + esc(l.name) + '</span>';
+      }).join('');
+    } else {
+      lg.innerHTML = '<span><i style="--c:var(--rail)"></i>역세권</span>' +
+        '<span><i style="--c:var(--gen)"></i>일반</span>' +
+        '<span><i style="--c:var(--apt)"></i>단지내</span>';
+    }
+  }
+
+  function setRegionChrome() {
+    var def = regionDef();
+    var kick = $('#kickTxt'); if (kick) kick.textContent = def.kicker;
+    var q = $('#q'); if (q) q.placeholder = def.qPlaceholder;
+    var zh = $('#zhome'); if (zh) { zh.title = def.homeTitle; zh.setAttribute('aria-label', def.homeTitle + ' 보기'); }
+    document.body.setAttribute('data-region', S.region);
+    setRegionTabUI(S.region);
+    renderLegend();
+  }
+
+  // 탭 클릭: 필터·카드·검색을 초기화하고 그 지역 전체가 보이게 중심·줌을 옮긴다
+  function switchRegion(region) {
+    if (!region || region === S.region) return;
+    var def = REGION_DEFS[region];
+    if (!def || !(def.data && (def.data.items || []).length)) { toast((def ? def.name : '') + ' 자료가 아직 없습니다'); return; }
+    if (S.busy) return;
+    if (S.trav && S.trav.raf) { cancelAnimationFrame(S.trav.raf); }
+    S.trav = null; S.busy = false;
+    $('#travPill').classList.remove('on');
+    closeCard();
+    S.region = region;
+    S.district = 'all'; S.dong = 'all'; S.type = 'all'; S.q = ''; S.sel = null; S.pos = null;
+    var q = $('#q'); if (q) q.value = '';
+    closeSearch();
+    applyRegionData(region);
+    setRegionChrome();
+    renderChips();
+    syncHead();
+    updateChips();
+    renderPins();
+    if (S.map) { goHome(); renderPins(); }     // 대구↔부산 영역으로 자동 복귀
+    writeUrl(null);
+    toast(def.name + ' 상가시세 지도 — ' + (META.total || ITEMS.length) + '곳');
+  }
+
+  function bindRegionTabs() {
+    var nav = $('#regionTabs'); if (!nav) return;
+    nav.addEventListener('click', function (e) {
+      var b = e.target.closest('.rtab'); if (!b) return;
+      switchRegion(b.dataset.region);
+    });
+  }
+
+  /* ═══════════════ 10. 시작 ═══════════════ */
   // 제목·소개 문구의 건수를 데이터에서 다시 계산한다(동기화로 건수가 늘어도 어긋나지 않게)
   function syncHead() {
     var n = META.total || ITEMS.length;
+    var fb = $('#fbLead'), ml = $('#mLead');
+    var d = document.querySelector('meta[name="description"]');
+    var og = document.querySelector('meta[property="og:description"]');
+    var ogt = document.querySelector('meta[property="og:title"]');
+    if (isBusan()) {
+      document.title = '부산 상가시세 지도 · ' + n + '곳';
+      if (ogt) ogt.setAttribute('content', '부산 상가시세 지도');
+      if (d) d.setAttribute('content', '부산 ' + n + '개 상권·역세권·단지내상가의 1층 월세·매매·배후세대·수익률을 카카오맵에서 확인하세요.');
+      if (og) og.setAttribute('content', n + '개 부산 상권의 1층 월세·매매·판정을 카카오맵 위에서.');
+      if (fb) fb.innerHTML = n + '개 부산 상권 핀과 이동 연출은 이미 준비되어 있어요.<br>무료 <b>JavaScript 키</b>만 넣어 주세요.';
+      if (ml) ml.textContent = '카카오맵 정식 타일로 ' + n + '개 부산 상권을 보려면 무료 키 하나가 필요합니다. 5분이면 발급됩니다.';
+      return;
+    }
     var byName = {};
     (META.districts || []).forEach(function (d) { byName[d.name] = d.n || 0; });
     var gs = byName['경산시'] || 0, daegu = n - gs;
     document.title = '대구 상가시세 지도 · ' + n + '곳';
-    var d = document.querySelector('meta[name="description"]');
+    if (ogt) ogt.setAttribute('content', '대구 상가시세 지도');
     if (d) d.setAttribute('content', '대구 ' + daegu + ' · 경산 ' + gs + ', ' + n +
       '개 상권·역세권·단지내상가의 1층 월세·매매·배후세대·수익률을 카카오맵에서 확인하세요.');
-    var og = document.querySelector('meta[property="og:description"]');
     if (og) og.setAttribute('content', n + '개 상권의 1층 월세·매매·판정을 카카오맵 위에서.');
-    var fb = $('#fbLead');
     if (fb) fb.innerHTML = n + '개 상권 핀과 이동 연출은 이미 준비되어 있어요.<br>무료 <b>JavaScript 키</b>만 넣어 주세요.';
-    var ml = $('#mLead');
     if (ml) ml.textContent = '카카오맵 정식 타일로 ' + n + '개 상권을 보려면 무료 키 하나가 필요합니다. 5분이면 발급됩니다.';
   }
 
   function start() {
-    syncHead();
+    var rp = String(params.get('region') || params.get('r') || '').toLowerCase();
+    S.region = (rp === 'busan' || rp === '부산') ? 'busan' : 'daegu';
+    applyRegionData(S.region);
+    setRegionChrome();
     buildChips();
+    bindRegionTabs();
     bindSearch();
     bindUI();
     bindKeyModal();
+    syncHead();
     updateChips();
     bootMap();
   }
 
   // 테스트·디버그용
   window.__app = {
-    state: function () { return { district: S.district, dong: S.dong, type: S.type, q: S.q, folded: S.folded, sel: S.sel && S.sel.k, busy: S.busy, mock: S.mock, ready: S.ready, sat: S.sat, level: S.map ? S.map.getLevel() : null }; },
+    state: function () { return { region: S.region, district: S.district, dong: S.dong, type: S.type, q: S.q, folded: S.folded, sel: S.sel && S.sel.k, busy: S.busy, mock: S.mock, ready: S.ready, sat: S.sat, level: S.map ? S.map.getLevel() : null }; },
     total: function () { return ITEMS.length; },
     visible: function () { return visibleItems().length; },
     pinStats: function () {
@@ -1109,7 +1313,10 @@
     fold: setFolded,
     type: setType,
     keyModal: openModal,
-    focus: function (k) { var it = IDX[k]; if (it) focusItem(it); }
+    focus: function (k) { var it = IDX[k]; if (it) focusItem(it); },
+    region: function (r) { switchRegion(r); },
+    center: function () { if (!S.map) return null; var c = S.map.getCenter(); return { lat: c.getLat(), lon: c.getLng(), level: S.map.getLevel() }; },
+    meta: function () { return META; }
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
