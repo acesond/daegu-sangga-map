@@ -1,8 +1,8 @@
 {
  "busan": {
-  "team_sha": "6360e628d7",
-  "total": 169,
-  "synced_at": "2026-12-27"
+  "team_sha": "a628bcf6cd",
+  "total": 178,
+  "synced_at": "2026-12-30"
  },
  "note": "상가맵 자동 동기화 상태 — scripts/daegu_outputs_check.py 가 갱신 (직접 고치지 않아도 다음 실행에 덮어씀)",
  "daegu_outputs": {
