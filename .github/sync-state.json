@@ -1,0 +1,30 @@
+{
+ "busan": {
+  "team_sha": "6360e628d7",
+  "total": 169,
+  "synced_at": "2026-12-27"
+ },
+ "note": "상가맵 자동 동기화 상태 — scripts/daegu_outputs_check.py 가 갱신 (직접 고치지 않아도 다음 실행에 덮어씀)",
+ "daegu_outputs": {
+  "digest": "0b0cd1852f914e609bb3ec4c2f3c378ae92a5080c657d13ac16e6a62d23b0176",
+  "file_count": 11471,
+  "trees": {
+   "outputs/.gitkeep": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+   "outputs/R317": "27e88ca068ed61029d84373c6f0c3d30d85c2832",
+   "outputs/R343": "2b1a73ac420df48055a4b8ce1a29f61e15ad9b72",
+   "outputs/R345": "1a3431472bd542d5a5615ff526d1dd0d91aaf98a",
+   "outputs/R363": "4f23cc58bed55024fe7d2fa782dc5ebff3f07a6f",
+   "outputs/R405": "9b0a96ec36e7efd027983851a38b41f18df0a75e",
+   "outputs/R467": "346de734e64c4a2bcda432d5d3eff6f13bdefbd5",
+   "outputs/R472": "f5ff5243cbb8ba790f9fd474f515233f1fc9addd",
+   "outputs/R477": "d311e0a9d77a2d292bde53d9e8c23d9a3d32d549",
+   "outputs/general": "72b088e37ac4b6d95cbf52c941d51f31ec5ac684",
+   "outputs/단지상가-04-06-v170": "d1dc59d0c11487b480c1e89a3e649c223a8c738d",
+   "outputs/단지상가-10-12-v170": "ad802f07cf7a3aad34557e7c67cd92aae7e6910d",
+   "outputs/단지상가-13-15-v170": "c3386a69870a938f71ec1890a11780d7a44cc819",
+   "outputs/단지상가-16-18-v170": "42fc96655641ff3c953d6903ca20152ee1007f42",
+   "outputs/단지상가-22-v170": "a0722127058d44732f6087bed355050bd4801649"
+  },
+  "checked_at": "2026-12-30"
+ }
+}
