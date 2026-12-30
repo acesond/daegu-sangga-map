@@ -116,20 +116,20 @@ python3 scripts/build_busan_items.py --geocode       # 좌표를 못 찾은 새 
   같은 폴더의 `.pdf`·`.md` 는 `git ls-tree` 로 이름만 읽어 GitHub `blob/main` 링크로 붙입니다. (`--filter=blob:none` sparse 클론이라 PDF 본문은 받지 않습니다.)
 - 카드 값: `kpi` 에서 1층 월세(계약 평당)·1층 매매(전용 평당)·배후 세대, `recommend.candidates[].verdict` 에서 실질 수익률 범위, `conclusion.recommend_note` 를 판정 요약으로 씁니다.
 - 좌표: ① `scripts/busan_coords_cache.json` → ② 조사 JSON 안의 좌표(`points[].latlon`·`kakao`·`중심 35.xx·129.xx`) → ③ 역 좌표 마스터(`scripts/busan_station_master.json`) → ④ 단지내(-D)는 주소 지오코딩(`--geocode`) → ⑤ 안 되면 기준역 주변 오프셋(`ref.offset`, 카드에 `※ 근사 위치` 표시).
-  2026-12-27 기준 169곳 중 12개 단지내 핀(`220-D 서면e-편한세상`·`234-D 화명롯데캐슬카이저` 등 부산 2호선 4배치)이 ⑤에 해당합니다.
+  2026-12-30 기준 178곳 중 12개 단지내 핀(`220-D 서면e-편한세상`·`234-D 화명롯데캐슬카이저` 등 부산 2호선 4배치)이 ⑤에 해당합니다.
 - 노선·유형·구·군 건수는 스크립트가 `meta` 에 계산해 넣고, 스크립트 실행 끝에 누락된 PDF·MD·좌표와 건수 요약을 출력합니다.
-  (2026-12-27 생성: 169건 · PDF·MD·좌표 누락 0건 · 수익률 169건 채움 · Google Drive 링크는 현재 0건 · 원본 SHA는 `data/busan_items.js` 의 `meta.source_sha`)
+  (2026-12-30 생성: 178건 · PDF·MD·좌표 누락 0건 · 수익률 178건 채움 · Google Drive 링크는 현재 0건 · 원본 SHA는 `data/busan_items.js` 의 `meta.source_sha`)
 
-### 자동 동기화 (GitHub Actions — `.github/workflows/auto-sync-map.yml`)
+### 자동 동기화 (Pickle 예약 루틴)
 
 `acesond/pickle-team-workspace` 에 새 보고서·수정이 올라오면 지도를 자동으로 다시 빌드해 반영합니다.
 
-- **트리거**: 6시간마다(`cron: 0 0,6,12,18 * * *` UTC = KST 09:00·15:00·21:00·03:00) + Actions 화면의 `Run workflow`(`workflow_dispatch`: `geocode`·`allow_removal` 선택).
+- **운영 방식**: GitHub Actions YAML(`.github/workflows/auto-sync-map.yml`)과 `TEAM_WS_TOKEN` 시크릿은 **사용하지 않습니다**(Pickle GitHub 토큰에 `workflows` 권한이 없어 올릴 수 없고, 등록할 필요도 없습니다). Pickle의 예약 작업 `🗺️-상가맵-자동-동기화`(`scheduled-actions/🗺️-상가맵-자동-동기화/`)가 6시간마다 `outputs/busan`·대구 outputs 변경을 확인하고, 바뀐 경우에만 아래 스크립트를 실행해 `main`·`gh-pages` 에 커밋·푸시합니다.
+- **트리거**: 예약 작업이 6시간마다 확인(변경 없으면 아무 것도 하지 않음).
 - **부산(자동 재빌드)**: `outputs/busan/**/*.json`(과 같은 폴더 `.md` 링크)을 sparse 체크아웃 → `build_busan_items.py` → `busan_sync_gate.py` → `verify_map_data.py` → 바뀐 경우에만 `data/busan_items.js`·`scripts/busan_coords_cache.json`·`index.html` 캐시버스터(`data/busan_items.js?v=YYYY-MM-DD`)를 커밋해 `main` 과 `gh-pages` 에 함께 푸시.
   - 날짜 꼬리(`meta.generated`·`meta.source_sha`·캐시 `updated`)만 다르면 커밋하지 않습니다.
   - **안전장치**: 핀 건수 감소 시 중단(의도한 제거면 `allow_removal` 로 실행, 그래도 20% 넘게 줄면 중단) · 키 중복·좌표 누락 시 중단 · 대구 `data/items.js`(853곳 이상)·`data/coord_fixes.json`(146건 이상)·`data/value_fixes.js`(86건 이상) 무결성 검사 · 허용 목록 밖 파일이 바뀌면 커밋하지 않음.
 - **대구(알림만)**: 대구 `data/items.js` 는 자동 재빌드하지 않습니다(정정본 보호). `outputs/busan` 밖 대구 산출물 트리의 지문이 바뀌면 `.github/sync-state.json` 에 기록하고 `daegu-sync` 라벨 이슈로 알림만 남깁니다. 대구 반영은 기존처럼 상가시세조사 작업공간에서 `build_data.py` 로 재생성해 커밋합니다.
-- **필요한 시크릿**: `TEAM_WS_TOKEN` — `pickle-team-workspace` 가 비공개라 공개 저장소의 기본 `GITHUB_TOKEN` 으로는 읽을 수 없습니다. fine-grained PAT(Repository access: `acesond/pickle-team-workspace` 만, Repository permissions: **Contents → Read-only**)를 만들어 저장소 Settings → Secrets and variables → Actions 에 `TEAM_WS_TOKEN` 으로 등록하세요. 없으면 워크플로가 "TEAM_WS_TOKEN 시크릿 없음" 오류로 멈춥니다.
 - 기록: `.github/sync-state.json` (마지막 부산 동기화 팀 SHA·건수, 대구 outputs 지문·트리 SHA).
 
 ## 6. 배포
@@ -144,10 +144,7 @@ git add -A && git commit -m "..." && git push origin main
 git push origin main:gh-pages
 ```
 
-자동 동기화 워크플로(`auto-sync-map.yml`)도 커밋 뒤 `main` 과 같은 내용으로 `gh-pages` 를 함께 갱신합니다.
-
-> **부산 탭 미리보기는 `feat/busan-tab` 브랜치에만 있습니다.** 승인 전까지 위 `main`/`gh-pages` 푸시는 하지 않습니다.
-> 미리보기 스크린샷은 `preview_shots/` 에 있습니다.
+자동 동기화 루틴도 커밋 뒤 `main` 과 같은 내용으로 `gh-pages` 를 함께 갱신합니다.
 
 > GitHub 저장소 **Settings → Pages → Source**를 `main` / `(root)`로 바꾸면 gh-pages 브랜치는 지워도 됩니다.
 
